@@ -48,6 +48,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,19 +98,24 @@ private enum class Destination(val label: String, val title: String) {
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile internal var startWithJointInference = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val initialJointInference = startWithJointInference
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = ZhaomianColors) {
-                ZhaomianApp()
+                ZhaomianApp(initialJointInference)
             }
         }
     }
 }
 
 @Composable
-private fun ZhaomianApp() {
+private fun ZhaomianApp(initialJointInference: Boolean) {
     val appContext = LocalContext.current
     val runtime by InferenceRuntime.state.collectAsState()
     DisposableEffect(appContext) { onDispose { InferenceRuntime.shutdown() } }
@@ -177,7 +184,7 @@ private fun ZhaomianApp() {
             }
 
             when (destination) {
-                Destination.Scan -> ScanScreen(cameraPaused) { cameraPaused = !cameraPaused }
+                Destination.Scan -> ScanScreen(cameraPaused, initialJointInference) { cameraPaused = !cameraPaused }
                 Destination.People -> PeopleScreen()
                 Destination.System -> SystemScreen()
             }
@@ -186,9 +193,9 @@ private fun ZhaomianApp() {
 }
 
 @Composable
-private fun ScanScreen(paused: Boolean, togglePaused: () -> Unit) {
+private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePaused: () -> Unit) {
     val context = LocalContext.current
-    var experimentalInference by rememberSaveable { mutableStateOf(false) }
+    var experimentalInference by rememberSaveable { mutableStateOf(initialJointInference) }
     val experimentalPolicy = remember(experimentalInference) {
         if (experimentalInference) experimentalFacePolicy() else null
     }
@@ -196,6 +203,7 @@ private fun ScanScreen(paused: Boolean, togglePaused: () -> Unit) {
     var hasPermission by remember(context) { mutableStateOf(context.hasCameraPermission()) }
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
     var detectionState by remember { mutableStateOf<DetectionState>(DetectionState.Waiting) }
+    var retryKey by remember { mutableIntStateOf(0) }
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
     }
@@ -217,7 +225,8 @@ private fun ScanScreen(paused: Boolean, togglePaused: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         if (hasPermission && !paused) {
-            FrontCameraPreview(
+            key(retryKey) {
+                FrontCameraPreview(
                 Modifier.fillMaxSize(), experimentalPolicy,
                 onFeature = { embedding ->
                     try {
@@ -235,7 +244,8 @@ private fun ScanScreen(paused: Boolean, togglePaused: () -> Unit) {
                         "本地模板读取或匹配失败，本次不判断身份"
                     }
                 },
-            ) { detectionState = it }
+                ) { detectionState = it }
+            }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (hasPermission) "预览已暂停" else "请允许使用前置摄像头", color = Color.White)
@@ -279,6 +289,13 @@ private fun ScanScreen(paused: Boolean, togglePaused: () -> Unit) {
         }
     }
     DetectionResultCard(status, detectionState, hasPermission, paused)
+    if (hasPermission && !paused && (detectionState == DetectionState.ModelMissing ||
+            detectionState == DetectionState.Failed || detectionState == DetectionState.CameraUnavailable)) {
+        TextButton(onClick = {
+            detectionState = DetectionState.Waiting
+            retryKey++
+        }) { Text("重试检测") }
+    }
     val inferenceDetail = (detectionState as? DetectionState.Frame)?.inferenceDetail
     if (experimentalInference && hasPermission && !paused && inferenceDetail != null) {
         InformationCard("实验推理结果", inferenceDetail)
@@ -670,7 +687,7 @@ private fun SystemScreen() {
     }
 
     if (showExperimentInfo) {
-        ExperimentScreen(measurements) { showExperimentInfo = false }
+        ExperimentScreen(FrameMeasurements.store.experimentSnapshot()) { showExperimentInfo = false }
     }
 }
 

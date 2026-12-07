@@ -11,10 +11,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import androidx.camera.core.ImageProxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.io.InputStream
 import kotlin.math.min
 
 internal const val SCRFD_ASSET = "models/det_500m.onnx"
@@ -31,6 +34,43 @@ internal class ScrfdAnalysisFrame(
     }
 }
 
+/** Reuses storage for the rotated, letterboxed RGB tensor. */
+internal class ScrfdInput(private val width: Int, private val height: Int) : AutoCloseable {
+    private val pixelCount = width * height
+    private val pixels = IntArray(pixelCount)
+    private val values = ByteBuffer.allocateDirect(pixelCount * 3 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val inputFrame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    private val painter = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    fun prepare(bitmap: Bitmap, sourceCrop: Rect, rotation: Int): Pair<FloatBuffer, Matrix> {
+        val crop = RectF(sourceCrop)
+        require(!crop.isEmpty) { "Empty analysis image crop" }
+        val rawToModel = Matrix().apply { setRotate(rotation.toFloat()) }
+        rawToModel.mapRect(crop)
+        val imageScale = min(width / crop.width(), height / crop.height())
+        rawToModel.postTranslate(-crop.left, -crop.top)
+        rawToModel.postScale(imageScale, imageScale)
+        Canvas(inputFrame).apply {
+            drawColor(Color.BLACK)
+            clipRect(0f, 0f, crop.width() * imageScale, crop.height() * imageScale)
+            drawBitmap(bitmap, rawToModel, painter)
+        }
+        inputFrame.getPixels(pixels, 0, width, 0, 0, width, height)
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            values.put(index, normalise(pixel shr 16 and 255))
+            values.put(index + pixelCount, normalise(pixel shr 8 and 255))
+            values.put(index + 2 * pixelCount, normalise(pixel and 255))
+        }
+        return values to rawToModel
+    }
+
+    override fun close() {
+        inputFrame.recycle()
+    }
+}
+
 /** Owned by the frame analyzer's single worker thread. */
 internal class ScrfdDetector private constructor(
     private val environment: OrtEnvironment,
@@ -39,71 +79,52 @@ internal class ScrfdDetector private constructor(
     private val width: Int,
     private val height: Int,
 ) : AutoCloseable {
-    private val pixelCount = width * height
-    private val pixels = IntArray(pixelCount)
-    private val tensorValues = ByteBuffer.allocateDirect(pixelCount * 3 * Float.SIZE_BYTES)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer()
-    private val inputFrame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    private val painter = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val modelInput = ScrfdInput(width, height)
 
     fun detect(image: ImageProxy): List<DetectedFace> = analyze(image).use { it.faces }
 
-    fun analyze(image: ImageProxy): ScrfdAnalysisFrame {
+    fun analyze(image: ImageProxy, timing: FrameTiming? = null): ScrfdAnalysisFrame {
         val bitmap = image.toBitmap()
-        try {
-            val crop = RectF(image.cropRect)
-            require(!crop.isEmpty) { "Empty analysis image crop" }
-            val rawToModel = Matrix().apply { setRotate(image.imageInfo.rotationDegrees.toFloat()) }
-            rawToModel.mapRect(crop)
-            val imageScale = min(width / crop.width(), height / crop.height())
-            rawToModel.postTranslate(-crop.left, -crop.top)
-            rawToModel.postScale(imageScale, imageScale)
-
-            val target = Canvas(inputFrame)
-            target.drawColor(Color.BLACK)
-            target.clipRect(0f, 0f, crop.width() * imageScale, crop.height() * imageScale)
-            target.drawBitmap(bitmap, rawToModel, painter)
-
-            inputFrame.getPixels(pixels, 0, width, 0, 0, width, height)
-            for (index in pixels.indices) {
-                val pixel = pixels[index]
-                tensorValues.put(index, normalise(pixel shr 16 and 255))
-                tensorValues.put(index + pixelCount, normalise(pixel shr 8 and 255))
-                tensorValues.put(index + 2 * pixelCount, normalise(pixel and 255))
-            }
-            val levels = OnnxTensor.createTensor(
-                environment, tensorValues, longArrayOf(1, 3, height.toLong(), width.toLong()),
-            ).use { tensor ->
-                session.run(mapOf(inputName to tensor)).use { result ->
-                    listOf(8, 16, 32).mapIndexed { index, stride ->
-                        ScrfdLevel(
-                            stride,
-                            readFloats(result, index),
-                            readFloats(result, index + 3),
-                            readFloats(result, index + 6),
-                        )
-                    }
-                }
-            }
-            val modelToRaw = Matrix()
-            check(rawToModel.invert(modelToRaw)) { "Invalid analysis image crop" }
-            val faces = decodeScrfd(width, height, levels).map { it.mapBy(modelToRaw) }
-            return ScrfdAnalysisFrame(bitmap, faces)
+        return try {
+            ScrfdAnalysisFrame(bitmap, detect(bitmap, image.cropRect, image.imageInfo.rotationDegrees, timing))
         } catch (exception: Exception) {
             bitmap.recycle()
             throw exception
         }
     }
 
+    fun detect(bitmap: Bitmap, crop: Rect, rotation: Int, timing: FrameTiming? = null): List<DetectedFace> {
+        val (tensorValues, rawToModel) = modelInput.prepare(bitmap, crop, rotation)
+        val levels = OnnxTensor.createTensor(
+            environment, tensorValues, longArrayOf(1, 3, height.toLong(), width.toLong()),
+        ).use { tensor ->
+            val started = android.os.SystemClock.elapsedRealtimeNanos()
+            session.run(mapOf(inputName to tensor)).use { result ->
+                if (timing != null) timing.models = timing.models.copy(
+                    scrfdNs = (android.os.SystemClock.elapsedRealtimeNanos() - started).coerceAtLeast(1))
+                listOf(8, 16, 32).mapIndexed { index, stride ->
+                    ScrfdLevel(stride, readFloats(result, index), readFloats(result, index + 3), readFloats(result, index + 6))
+                }
+            }
+        }
+        val modelToRaw = Matrix()
+        check(rawToModel.invert(modelToRaw)) { "Invalid analysis image crop" }
+        return decodeScrfd(width, height, levels).map { it.mapBy(modelToRaw) }
+    }
+
     override fun close() {
-        inputFrame.recycle()
+        modelInput.close()
         session.close()
     }
 
     companion object {
-        fun open(context: Context, intraThreads: Int = 2): ScrfdDetector {
+        @Volatile internal var testModelSource: ((String) -> InputStream)? = null
+
+        fun open(context: Context, intraThreads: Int = 2, inputSize: Int? = null): ScrfdDetector {
             require(intraThreads in 1..2)
-            val bytes = context.assets.open(SCRFD_ASSET).use { it.readBytes() }
+            require(inputSize == null || inputSize in 32..1280 && inputSize % 32 == 0)
+            val open = testModelSource ?: { asset: String -> context.assets.open(asset) }
+            val bytes = ModelAssetInventory.readVerified(SCRFD_ASSET, open)
             val environment = OrtEnvironment.getEnvironment()
             val session = OrtSession.SessionOptions().use { options ->
                 options.setIntraOpNumThreads(intraThreads)
@@ -116,8 +137,15 @@ internal class ScrfdDetector private constructor(
                 require(info.type == OnnxJavaType.FLOAT && info.shape.size == 4)
                 require((info.shape[0] == 1L || info.shape[0] < 0) && info.shape[1] == 3L)
                 require(session.outputNames.size == 9) { "Expected nine SCRFD-500M-KPS outputs" }
-                val height = (if (info.shape[2] > 0) info.shape[2] else 640L).toInt()
-                val width = (if (info.shape[3] > 0) info.shape[3] else 640L).toInt()
+                fun dimension(declared: Long): Int {
+                    if (declared > 0) {
+                        require(inputSize == null || inputSize.toLong() == declared) { "SCRFD input size is fixed by the model" }
+                        return declared.toInt()
+                    }
+                    return inputSize ?: 640
+                }
+                val height = dimension(info.shape[2])
+                val width = dimension(info.shape[3])
                 require(width in 32..1280 && height in 32..1280 && width % 32 == 0 && height % 32 == 0) {
                     "Invalid SCRFD input size ${width}x$height"
                 }

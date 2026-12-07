@@ -16,16 +16,29 @@ import kotlin.math.sqrt
 
 /** On-device checks with generated pixels only; no camera permission or external test dependency. */
 class ModelCheckInstrumentation : Instrumentation() {
-    private var threadBenchmark = false
+    private var suite: String? = null
+    private var fixtureId: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
-        threadBenchmark = arguments?.getString("suite") == "thread-benchmark"
+        suite = arguments?.getString("suite")
+        fixtureId = arguments?.getString("fixture-id")
         start()
     }
 
     override fun onStart() {
-        if (threadBenchmark) {
-            val report = runThreadBenchmark(targetContext)
+        val specialized = when (suite) {
+            "thread-benchmark" -> runThreadBenchmark(targetContext)
+            "graph-benchmark" -> runThreadBenchmark(targetContext, optimization = true)
+            "fixed-image" -> runFixedImageCheck(targetContext)
+            "detector-batch" -> runDetectorBatch(targetContext)
+            "model-retry" -> runModelRetry(this)
+            "face-scale" -> runFaceScale(targetContext, fixtureId)
+            "camera-pairs" -> runCameraPairs(this)
+            "camera-process-pairs" -> runCameraPairs(this, processComparison = true)
+            else -> null
+        }
+        if (specialized != null) {
+            val report = specialized
             finish(if (report.getInt("failed") == 0) Activity.RESULT_OK else Activity.RESULT_CANCELED,
                 Bundle().apply { putString("stream", "\n" + report.toString(2) + "\n") })
             return
@@ -361,6 +374,36 @@ class ModelCheckInstrumentation : Instrumentation() {
                     check(corruptionRejected && file.readText() == "unreadable fixture")
                 } finally { directory.deleteRecursively() }
             }
+            verify("High-rate acquisition keeps a complete fixed window after the live buffer rolls over") {
+                val acquisition = FrameMeasurementStore(capacity = 10)
+                val fixture = experimentFixture("high-rate")
+                val first = fixture.samples.first().copy(config = ExperimentConfig(), models = ModelTimings(100_000))
+                val step = 16_000_000L
+                val frames = (0..3_000).map { index ->
+                    val delta = index * step
+                    first.copy(frameId = index + 1L, callbackNs = first.callbackNs + delta,
+                        detectionEndNs = first.detectionEndNs + delta, preprocessingEndNs = first.preprocessingEndNs + delta,
+                        inferenceStartNs = first.inferenceStartNs + delta, inferenceEndNs = first.inferenceEndNs + delta,
+                        analysisEndNs = first.analysisEndNs + delta, uiQueuedNs = first.uiQueuedNs + delta,
+                        uiPublishedNs = first.uiPublishedNs + delta)
+                }
+                acquisition.begin(first.session)
+                // A newer worker error can arrive before an older main-thread result.
+                val boundary = frames.indexOfFirst { it.callbackNs >= first.callbackNs + 45_000_000_000L }
+                frames.take(boundary - 1).forEach(acquisition::add)
+                acquisition.add(frames[boundary + 1])
+                check(experimentReadiness(acquisition.experimentSnapshot()) != null)
+                acquisition.add(frames[boundary - 1])
+                acquisition.add(frames[boundary])
+                frames.drop(boundary + 2).forEach(acquisition::add)
+                val capture = acquisition.experimentSnapshot()
+                check(acquisition.state.value.samples.size == 10 && acquisition.state.value.evicted > 600)
+                check(capture.samples == frames.take(boundary + 1))
+                validateExperiment(fixture.copy(samples = capture.samples))
+                acquisition.begin("another")
+                acquisition.add(first)
+                check(acquisition.experimentSnapshot().samples.isEmpty())
+            }
             verify("Three packaged model hashes") {
                 check(ModelAssetInventory.inspect(targetContext).all { it.state == ModelAssetState.VERIFIED_FILE })
             }
@@ -440,13 +483,23 @@ class ModelCheckInstrumentation : Instrumentation() {
                     check(store.load().single().samples == old.samples)
                     check(file.readBytes().contentEquals(legacyBytes))
                     val config = ExperimentConfig(1, CameraBackpressure.BLOCK_PRODUCER_2)
-                    val fresh = experimentFixture("new").let { it.copy(samples = it.samples.map { row -> row.copy(config = config) }) }
+                    val previous = experimentFixture("already-configured").let { run ->
+                        run.copy(samples = run.samples.map { it.copy(config = config) })
+                    }
+                    store.save(previous)
+                    file.writeText(JSONObject(file.readText()).put("schema", 2).toString())
+                    check(store.load().first().samples == previous.samples)
+                    val fresh = experimentFixture("new").let { run ->
+                        run.copy(samples = run.samples.map { it.copy(config = config, models = ModelTimings(100_000, 100_000, 100_000)) })
+                    }
                     store.save(fresh)
                     val restored = store.load()
                     check(restored.first().config == config && restored.last().config == null)
+                    check(restored.first().samples == fresh.samples && restored[1].samples == previous.samples)
+                    check(frameSamplesCsv(restored.first().samples).lineSequence().first().endsWith("scrfd_run_ns,minifas_run_ns,edgeface_run_ns"))
                     check(restored.last().samples == old.samples)
                     val root = JSONObject(file.readText())
-                    check(root.getInt("schema") == 2)
+                    check(root.getInt("schema") == 3)
                     root.getJSONArray("runs").getJSONObject(0).getJSONArray("samples").getJSONArray(0).put(15, 99)
                     file.writeText(root.toString())
                     val corrupted = file.readBytes()
@@ -462,8 +515,12 @@ class ModelCheckInstrumentation : Instrumentation() {
                     try {
                         for (config in listOf(ExperimentConfig(1), ExperimentConfig(2, CameraBackpressure.BLOCK_PRODUCER_2), ExperimentConfig(1))) {
                             FaceInferencePipeline.open(targetContext, ipcPolicy, config.intraThreads).use { local ->
-                                val expected = local.analyzePrepared(frame).toBundle()
-                                val actual = client.infer(frame, ipcPolicy, session, session, config = config).toBundle()
+                                var localModels: ModelTimings? = null
+                                val expected = local.analyzePrepared(frame) { localModels = it }.toBundle()
+                                val timing = FrameTiming(session, 1, InferenceMode.REMOTE, true, config)
+                                val actual = client.infer(frame, ipcPolicy, session, session, timing = timing, config = config).toBundle()
+                                check(requireNotNull(localModels).miniFasNs > 0 && timing.models.miniFasNs > 0)
+                                check((timing.models.edgeFaceNs > 0) == (actual.getString("kind") == "feature"))
                                 check(actual.getString("kind") != "error" && actual.getString("kind") == expected.getString("kind"))
                                 val a = requireNotNull(expected.getFloatArray("scores"))
                                 val b = requireNotNull(actual.getFloatArray("scores"))
@@ -486,7 +543,7 @@ class ModelCheckInstrumentation : Instrumentation() {
         }
         val failed = (0 until checks.length()).count { !checks.getJSONObject(it).getBoolean("passed") }
         val report = JSONObject()
-            .put("suite", "synthetic-model-checks-v8")
+            .put("suite", "synthetic-model-checks-v9")
             .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
             .put("sdk", android.os.Build.VERSION.SDK_INT)
             .put("failed", failed).put("checks", checks)

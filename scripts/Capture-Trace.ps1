@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)] [string]$Serial,
     [ValidateRange(5, 60)] [int]$Seconds = 12,
+    [switch]$FrameTimeline,
     [string]$Adb = 'D:\DevTools\AndroidSDK\platform-tools\adb.exe',
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'test-results\perfetto')
 )
@@ -25,6 +26,7 @@ function Invoke-TraceAdb {
 Invoke-TraceAdb -Arguments @('get-state') | Out-Null
 $deviceSdk = ((Invoke-TraceAdb -Arguments @('shell', 'getprop', 'ro.build.version.sdk')) -join '').Trim()
 if ([int]$deviceSdk -lt 29) { throw 'Text-config capture requires Android API 29 or newer.' }
+if ($FrameTimeline -and [int]$deviceSdk -lt 31) { throw 'SurfaceFlinger FrameTimeline requires Android API 31 or newer.' }
 $appPids = (Invoke-TraceAdb -Arguments @('shell', 'pidof', 'com.zhaomian.oslab')) -join ' '
 if ([string]::IsNullOrWhiteSpace($appPids)) { throw 'Open the app and keep its camera analysis page visible before recording.' }
 $directory = New-Item -ItemType Directory -Force -Path $OutputDirectory
@@ -33,8 +35,18 @@ $configPath = Join-Path $directory.FullName "$stamp.pbtxt"
 $tracePath = Join-Path $directory.FullName "$stamp.perfetto-trace"
 $remoteTrace = "/data/misc/perfetto-traces/zhaomian-$stamp.perfetto-trace"
 $durationMs = $Seconds * 1000
+$ftraceBufferKb = if ($FrameTimeline) { 32768 } else { 16384 }
+$displayConfig = if ($FrameTimeline) {
+    @'
+buffers { size_kb: 8192 fill_policy: RING_BUFFER }
+data_sources {
+  config { name: "android.surfaceflinger.frametimeline" target_buffer: 1 }
+}
+'@
+} else { '' }
 $config = @"
-buffers { size_kb: 16384 fill_policy: RING_BUFFER }
+buffers { size_kb: $ftraceBufferKb fill_policy: RING_BUFFER }
+$displayConfig
 duration_ms: $durationMs
 flush_period_ms: 1000
 data_sources {
@@ -83,6 +95,7 @@ $receipt = [ordered]@{
     durationSeconds = $Seconds
     serial = $Serial
     sdk = $deviceSdk
+    frameTimeline = [bool]$FrameTimeline
     model = ((Invoke-TraceAdb -Arguments @('shell', 'getprop', 'ro.product.model')) -join '').Trim()
     appPidsAtStart = $appPids.Trim()
     tracePath = $tracePath

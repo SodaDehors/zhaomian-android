@@ -9,6 +9,8 @@ import android.os.Process
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.DataOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -16,10 +18,10 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /** Test-only direct model kernels; not a camera/pipeline or accuracy benchmark. */
-internal fun runThreadBenchmark(context: Context): JSONObject {
+internal fun runThreadBenchmark(context: Context, optimization: Boolean = false): JSONObject {
     val runs = JSONArray()
     val assets = JSONArray()
-    val report = JSONObject().put("suite", "fixed-input-thread-benchmark-v1")
+    val report = JSONObject().put("suite", if (optimization) "fixed-input-graph-benchmark-v1" else "fixed-input-thread-benchmark-v1")
         .put("device", android.os.Build.FINGERPRINT).put("sdk", android.os.Build.VERSION.SDK_INT)
         .put("ort_version", OrtEnvironment.getEnvironment().version)
         .put("warmup", 3).put("iterations", 20).put("pairs", 3)
@@ -29,6 +31,8 @@ internal fun runThreadBenchmark(context: Context): JSONObject {
     try {
         check(ModelAssetInventory.inspect(context).all { it.state == ModelAssetState.VERIFIED_FILE })
         val environment = OrtEnvironment.getEnvironment()
+        val referenceFile = File(context.filesDir, "model-reference-v1.bin")
+        if (optimization) referenceFile.outputStream().close()
         for ((asset, side) in listOf(SCRFD_ASSET to 640, MINIFAS_ASSET to 80, EDGEFACE_ASSET to 112)) {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             assets.put(JSONObject().put("asset", asset).put("bytes", bytes.size)
@@ -44,12 +48,15 @@ internal fun runThreadBenchmark(context: Context): JSONObject {
             val inputHash = MessageDigest.getInstance("SHA-256").digest(inputBytes).joinToString("") { "%02x".format(it.toInt() and 255) }
             var reference: List<Pair<String, FloatArray>>? = null
             OnnxTensor.createTensor(environment, values, shape).use { tensor ->
-                for (pair in 0..2) for (threads in if (pair % 2 == 0) listOf(1, 2) else listOf(2, 1)) {
+                for (pair in 0..2) for (arm in if (pair % 2 == 0) listOf(1, 2) else listOf(2, 1)) {
+                    val threads = if (optimization) 2 else arm
+                    val opt = if (arm == 1) OrtSession.SessionOptions.OptLevel.ALL_OPT else OrtSession.SessionOptions.OptLevel.NO_OPT
                     val options = OrtSession.SessionOptions()
                     try {
                         options.setIntraOpNumThreads(threads)
                         options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
                         options.setInterOpNumThreads(1)
+                        if (optimization) options.setOptimizationLevel(opt)
                         environment.createSession(bytes, options).use { session ->
                             val input = session.inputInfo.entries.single()
                             val info = input.value.info as TensorInfo
@@ -64,7 +71,23 @@ internal fun runThreadBenchmark(context: Context): JSONObject {
                                 }
                                 check(outputs.all { it.second.isNotEmpty() && it.second.all(Float::isFinite) })
                                 val expected = reference
-                                if (expected == null) reference = outputs
+                                if (expected == null) {
+                                    reference = outputs
+                                    if (optimization) {
+                                        DataOutputStream(java.io.FileOutputStream(referenceFile, true).buffered()).use { file ->
+                                            file.writeUtf8(asset)
+                                            file.writeInt(outputs.size)
+                                            outputs.forEach { (name, values) ->
+                                                file.writeUtf8(name)
+                                                val tensorInfo = (result.get(name).get() as OnnxTensor).info
+                                                file.writeInt(tensorInfo.shape.size)
+                                                tensorInfo.shape.forEach(file::writeLong)
+                                                file.writeInt(values.size)
+                                                values.forEach(file::writeFloat)
+                                            }
+                                        }
+                                    }
+                                }
                                 else {
                                     check(outputs.size == expected.size)
                                     outputs.zip(expected).forEach { (actual, baseline) ->
@@ -90,22 +113,32 @@ internal fun runThreadBenchmark(context: Context): JSONObject {
                                 output.use(::validate)
                                 durations.put(end - start)
                             }
-                            runs.put(JSONObject().put("asset", asset).put("pair", pair + 1).put("intra_threads", threads)
+                            val row = JSONObject().put("asset", asset).put("pair", pair + 1).put("intra_threads", threads)
                                 .put("execution", "SEQUENTIAL").put("inter_threads", 1).put("provider", "CPU/default")
                                 .put("input_shape", JSONArray(shape.toList())).put("input_sha256_le_f32", inputHash)
                                 .put("durations_ns", durations).put("block_cpu_ms", Process.getElapsedCpuTime() - cpuStart)
                                 .put("block_wall_ns", SystemClock.elapsedRealtimeNanos() - blockStart)
                                 .put("output_sizes", JSONArray(requireNotNull(reference).map { it.second.size }))
-                                .put("max_absolute_error", maxAbsolute).put("max_tolerance_ratio", maxToleranceRatio))
+                                .put("max_absolute_error", maxAbsolute).put("max_tolerance_ratio", maxToleranceRatio)
+                            if (optimization) row.put("graph_optimization", opt.name)
+                            runs.put(row)
                         }
                     } finally { options.close() }
                 }
             }
             values.clear()
         }
+        if (optimization) report.put("reference_sha256", MessageDigest.getInstance("SHA-256")
+            .digest(referenceFile.readBytes()).joinToString("") { "%02x".format(it.toInt() and 255) })
         report.put("failed", 0)
     } catch (failure: Throwable) {
         report.put("failed", 1).put("error", "${failure.javaClass.simpleName}: ${failure.message}")
     }
     return report
+}
+
+private fun DataOutputStream.writeUtf8(value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeInt(bytes.size)
+    write(bytes)
 }

@@ -7,6 +7,10 @@ $ErrorActionPreference = 'Stop'
 # am instrument's normal mode may print only our stream JSON, without a result-code line.
 # Require the complete report and every expected check, rather than matching output text.
 $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding utf8 | ConvertFrom-Json
+if ($report.suite -cnotmatch '^synthetic-model-checks-v([1-9])$') {
+    throw 'Unknown model check suite version.'
+}
+$version = [int]$Matches[1]
 $expectedChecks = @(
     'Three packaged model hashes',
     'SCRFD session loads',
@@ -15,37 +19,38 @@ $expectedChecks = @(
     'Pipeline rejects missing, multiple and out-of-frame faces',
     'Policy rejects unbounded live threshold'
 )
-if ($report.suite -cin @('synthetic-model-checks-v2', 'synthetic-model-checks-v3', 'synthetic-model-checks-v4', 'synthetic-model-checks-v5', 'synthetic-model-checks-v6', 'synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 2) {
     $expectedChecks += 'Equivalent preview transforms stay stable'
-} elseif ($report.suite -cne 'synthetic-model-checks-v1') {
-    throw 'Unknown model check suite version.'
 }
-if ($report.suite -cin @('synthetic-model-checks-v3', 'synthetic-model-checks-v4', 'synthetic-model-checks-v5', 'synthetic-model-checks-v6', 'synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 3) {
     $expectedChecks += 'Identity matching rejects unknown ambiguous and incompatible templates'
     $expectedChecks += 'Isolated encrypted template registration duplicate checks deletion and tamper rejection'
 }
-if ($report.suite -cin @('synthetic-model-checks-v4', 'synthetic-model-checks-v5', 'synthetic-model-checks-v6', 'synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 4) {
     $expectedChecks += 'IPC protocol bounds payloads and preserves prepared pixels'
     $expectedChecks += 'Remote Binder uses distinct PID and matches local synthetic inference'
     $expectedChecks += 'Remote timeout ignores late callback and releases single permit'
     $expectedChecks += 'Remote process death and explicit reconnect recover inference'
 }
-if ($report.suite -cin @('synthetic-model-checks-v5', 'synthetic-model-checks-v6', 'synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 5) {
     $expectedChecks += 'Frame statistics exclude errors and compute nearest-rank percentiles'
     $expectedChecks += 'Frame window isolates sessions bounds memory and exports raw CSV'
 }
-if ($report.suite -cin @('synthetic-model-checks-v6', 'synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 6) {
     $expectedChecks += 'Orientation skips unused pixels and preserves caller ownership'
     $expectedChecks += 'Orientation maps rectangular frames and releases rotated copies on failure'
 }
-if ($report.suite -cin @('synthetic-model-checks-v7', 'synthetic-model-checks-v8')) {
+if ($version -ge 7) {
     $expectedChecks += 'Experiment windows validate coverage and keep configuration boundaries'
     $expectedChecks += 'Experiment archive persists raw frames bounds history and preserves unreadable data'
 }
-if ($report.suite -ceq 'synthetic-model-checks-v8') {
+if ($version -ge 8) {
     $expectedChecks += 'Experiment configuration rejects invalid values and stamps frame CSV'
     $expectedChecks += 'Archive reads legacy schema and preserves unknown configuration through migration'
     $expectedChecks += 'Remote service acknowledges thread configuration changes and matches local outputs'
+}
+if ($version -ge 9) {
+    $expectedChecks += 'High-rate acquisition keeps a complete fixed window after the live buffer rolls over'
 }
 if (
     $null -eq $report.failed -or $report.failed -is [string] -or

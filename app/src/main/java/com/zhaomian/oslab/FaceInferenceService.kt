@@ -41,6 +41,7 @@ class FaceInferenceService : Service() {
                     val start = SystemClock.elapsedRealtimeNanos()
                     var frame: PreparedFaceFrame? = null
                     var result: FaceInferenceResult? = null
+                    var models = ModelTimings()
                     try {
                         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                             val delay = request.getLong("debugDelayMs")
@@ -62,17 +63,22 @@ class FaceInferenceService : Service() {
                         }
                         if (lastSession != session) { pipeline!!.reset(); lastSession = session }
                         result = traceStage("zm.remote.${session.take(8)}.f${request.getLong("frameId")}.req$requestId") {
-                            pipeline!!.analyzePrepared(frame)
+                            pipeline!!.analyzePrepared(frame) { models = it }
                         }
                         val reply = result.toBundle().apply {
                             config.write(this)
                             putLong("serverNs", SystemClock.elapsedRealtimeNanos() - start)
                             putString("thread", Thread.currentThread().name)
+                            putLong("miniFasNs", models.miniFasNs)
+                            putLong("edgeFaceNs", models.edgeFaceNs)
                         }
                         respond(callback, requestId, reply)
                     } catch (_: Exception) {
                         pipeline?.reset()
-                        respond(callback, requestId, FaceInferenceResult.Unavailable("推理服务执行失败，请检查模型或重连").toBundle())
+                        respond(callback, requestId, FaceInferenceResult.Unavailable("推理服务执行失败，请检查模型或重连").toBundle().apply {
+                            putLong("miniFasNs", models.miniFasNs)
+                            putLong("edgeFaceNs", models.edgeFaceNs)
+                        })
                     } finally {
                         (result as? FaceInferenceResult.FeatureReady)?.embedding?.fill(0f)
                         frame?.clear()

@@ -3,6 +3,7 @@ package com.zhaomian.oslab
 import android.content.Context
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 
 internal enum class ModelAssetState {
@@ -39,6 +40,17 @@ internal object ModelAssetInventory {
             "d7b3cd9ba8a7ceb13baa8c4720902e27ca3112eff52f926c08804af6b6eecc7b",
         ),
     )
+
+    fun readVerified(asset: String, open: (String) -> InputStream): ByteArray {
+        val specification = specifications.single { it.asset == asset }
+        val bytes = open(asset).use { it.readBytes() }
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        require(bytes.size.toLong() == specification.expectedBytes && hash == specification.expectedSha256) {
+            "Model file integrity check failed: ${specification.label}"
+        }
+        return bytes
+    }
 
     /** Reads packaged assets on Dispatchers.IO; does not load sessions or retain model bytes. */
     fun inspect(context: Context): List<ModelAssetReport> = specifications.map { specification ->

@@ -25,8 +25,9 @@ def parse_output(raw, exit_code):
     return report
 
 
-def validate(report):
-    if report['suite'] != 'fixed-input-thread-benchmark-v1' or type(report['failed']) != int or report['failed'] != 0:
+def validate(report, optimization=False):
+    suite = 'fixed-input-graph-benchmark-v1' if optimization else 'fixed-input-thread-benchmark-v1'
+    if report['suite'] != suite or type(report['failed']) != int or report['failed'] != 0:
         raise ValueError('Benchmark failed or wrong suite')
     if (report['warmup'], report['iterations'], report['pairs']) != (3,20,3):
         raise ValueError('Unsupported experiment protocol')
@@ -35,8 +36,11 @@ def validate(report):
     if len(report['assets']) != 3 or {a['asset']:a['sha256'] for a in report['assets']} != {k:v[0] for k,v in ASSETS.items()}:
         raise ValueError('Model hashes differ')
     runs = report['runs']
-    expected = [(asset,pair,t) for asset in ASSETS for pair in (1,2,3) for t in ((1,2) if pair%2 else (2,1))]
-    if [(r['asset'],r['pair'],r['intra_threads']) for r in runs] != expected:
+    arms = ('ALL_OPT', 'NO_OPT') if optimization else (1, 2)
+    arm_field = 'graph_optimization' if optimization else 'intra_threads'
+    expected = [(asset, pair, arm) for asset in ASSETS for pair in (1, 2, 3)
+                for arm in (arms if pair % 2 else arms[::-1])]
+    if [(r['asset'], r['pair'], r[arm_field]) for r in runs] != expected:
         raise ValueError('Incomplete, duplicate or reordered pairs')
     hashes = {}
     for asset, (_, side) in ASSETS.items():
@@ -52,6 +56,8 @@ def validate(report):
             raise ValueError('Input tensor differs')
         if (r['execution'],r['inter_threads'],r['provider']) != ('SEQUENTIAL',1,'CPU/default'):
             raise ValueError('Non-thread settings differ')
+        if optimization and r['intra_threads'] != 2:
+            raise ValueError('Thread settings differ during graph comparison')
         durations = r['durations_ns']
         if len(durations)!=20 or any(type(v)!=int or v<=0 for v in durations):
             raise ValueError('Invalid raw timing samples')
@@ -71,6 +77,8 @@ def validate(report):
         summary.append({'asset':asset,'pair':r['pair'],'threads':r['intra_threads'],
             'mean_ms':sum(durations)/20e6,'p50_ms':sorted_ns[9]/1e6,'p95_ms':sorted_ns[18]/1e6,
             'block_cpu_ms':r['block_cpu_ms'],'block_wall_ms':r['block_wall_ns']/1e6})
+        if optimization:
+            summary[-1]['graph_optimization'] = r[arm_field]
     return {'failed':0,'runs':summary,'limits':'Direct synthetic model kernels; no camera/UI or controlled device performance conclusion.'}
 
 

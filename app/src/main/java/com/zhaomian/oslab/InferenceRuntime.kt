@@ -3,6 +3,7 @@ package com.zhaomian.oslab
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Size
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -27,6 +28,8 @@ internal data class InferenceSnapshot(
     val thread: String = "尚未执行",
     val frameCount: Long = 0,
     val lastRequest: Long = 0,
+    val analysisResolution: Size? = null,
+    val analysisRotation: Int? = null,
 )
 
 internal object InferenceRuntime {
@@ -76,11 +79,15 @@ private class LocalFaceBackend(private val pipeline: FaceInferencePipeline, priv
             val prepared = traceStage("zm.preprocess") { prepareFaceFrame(bitmap, faces, timestampMs) }
             timing?.preprocessingEndNs = SystemClock.elapsedRealtimeNanos()
             timing?.inferenceStartNs = SystemClock.elapsedRealtimeNanos()
-            val result = try { traceStage("zm.local.infer") { pipeline.analyzePrepared(prepared) } } finally { prepared.clear() }
+            val result = try {
+                traceStage("zm.local.infer") {
+                    pipeline.analyzePrepared(prepared) { models -> timing?.recordDownstream(models) }
+                }
+            } finally { prepared.clear() }
             InferenceRuntime.forSession(session) { snapshot -> snapshot.copy(completed = snapshot.completed + 1) }
             result
         } finally {
-            timing?.inferenceEndNs = SystemClock.elapsedRealtimeNanos()
+            if (timing != null && timing.inferenceStartNs > 0) timing.inferenceEndNs = SystemClock.elapsedRealtimeNanos()
             permit.release()
             InferenceRuntime.forSession(session) { it.copy(inFlight = 0, permits = 1, inferenceMs = (SystemClock.elapsedRealtimeNanos() - start) / 1e6) }
         }

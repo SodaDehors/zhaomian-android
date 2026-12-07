@@ -7,6 +7,8 @@ import java.io.File
 
 internal const val EXPERIMENT_WARMUP_NS = 15_000_000_000L
 internal const val EXPERIMENT_DURATION_NS = 30_000_000_000L
+internal const val MAX_EXPERIMENT_ROWS = 8_192
+private const val MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 
 internal data class ExperimentRun(
     val savedAtMs: Long, val installation: Long, val device: String,
@@ -30,8 +32,12 @@ internal fun experimentReadiness(summary: MeasurementSummary): String? {
     if (rows.isEmpty()) return "先在识别页开启联合推理，连续运行至少 50 秒。"
     if (!rows.first().joint) return "请先在识别页开启联合推理，再保存进程对照记录。"
     if (rows.first().callbackNs <= 0 || rows.first().callbackNs > Long.MAX_VALUE - EXPERIMENT_WARMUP_NS - EXPERIMENT_DURATION_NS) return "时间记录异常，请重新采集。"
-    if (summary.evicted > 0 || rows.first().frameId != 1L) return "首帧已缺失，请重新进入识别页采集并及时保存。"
-    if (rows.any { it.session != rows.first().session || it.mode != rows.first().mode || it.joint != rows.first().joint || it.config != rows.first().config }) return "会话配置混合，请重新采集。"
+    if (summary.evicted > 0) return "采集超出容量，请重新采集。"
+    if (rows.first().frameId != 1L) return "首帧已缺失，请重新采集。"
+    val first = rows.first()
+    if (rows.any { it.session != first.session || it.mode != first.mode || it.joint != first.joint ||
+            it.config != first.config || (it.models == null) != (first.models == null) }) return "会话配置混合，请重新采集。"
+    if (first.models != null && rows.last().frameId != rows.size.toLong()) return "帧记录尚不完整，请等待采集完成。"
     val start = rows.first().callbackNs + EXPERIMENT_WARMUP_NS
     val end = start + EXPERIMENT_DURATION_NS
     if (rows.last().callbackNs < end) return "测量时长不足：需要 15 秒预热及完整 30 秒测量窗口。"
@@ -43,7 +49,7 @@ internal fun experimentReadiness(summary: MeasurementSummary): String? {
 internal fun validateExperiment(run: ExperimentRun) {
     require(run.savedAtMs > 0 && run.installation > 0 && run.device.isNotBlank())
     val rows = run.samples
-    require(rows.size in 1..600)
+    require(rows.size in 1..MAX_EXPERIMENT_ROWS)
     require(experimentReadiness(MeasurementSummary(rows)) == null)
     require(rows.zipWithNext().all { (a, b) -> a.frameId < b.frameId && a.callbackNs < b.callbackNs })
     val requests = rows.map { it.requestId }.filter { it > 0 }
@@ -58,6 +64,12 @@ internal fun validateExperiment(run: ExperimentRun) {
         require(r.serverNs >= 0 && r.requestId >= 0)
         if (r.inferenceStartNs > 0 && r.inferenceEndNs > 0) require(r.serverNs <= r.inferenceEndNs - r.inferenceStartNs)
         if (r.mode == "LOCAL") require(r.serverNs == 0L && r.requestId == 0L)
+        r.models?.let {
+            require(r.config != null)
+            require(r.joint || it.miniFasNs == 0L)
+            require(it.miniFasNs <= r.inferenceEndNs - r.inferenceStartNs - it.edgeFaceNs)
+            if (r.detectionEndNs > 0) require(it.scrfdNs in 1..(r.detectionEndNs - r.callbackNs))
+        }
         if (r.outcome == "displayed") {
             require(r.callbackToUiMs != null && r.detectionEndNs > 0 && r.uiQueuedNs > 0)
             require(r.preprocessingEndNs > 0 && r.inferenceStartNs > 0 && r.inferenceEndNs > 0)
@@ -86,29 +98,29 @@ internal class ExperimentArchiveStore(file: File) {
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                require(output.size() + count <= 4 * 1024 * 1024) { "Archive too large" }
+                require(output.size() + count <= MAX_ARCHIVE_BYTES) { "Archive too large" }
                 output.write(buffer, 0, count)
             }
             output.toByteArray()
         }
-        require(bytes.size <= 4 * 1024 * 1024) { "Archive too large" }
         val root = JSONObject(bytes.toString(Charsets.UTF_8))
         val schema = root.getInt("schema")
-        require(schema in 1..2)
+        require(schema in 1..3)
         val runs = root.getJSONArray("runs")
         require(runs.length() <= 6)
         val result = (0 until runs.length()).map { index ->
             val item = runs.getJSONObject(index)
             val data = item.getJSONArray("samples")
-            require(data.length() in 1..600)
+            require(data.length() in 1..(if (schema < 3) 600 else MAX_EXPERIMENT_ROWS))
             val rows = (0 until data.length()).map { n ->
                 val r = data.getJSONArray(n)
-                require(r.length() == 15 || (schema == 2 && r.length() == 17))
-                val config = if (r.length() == 17) ExperimentConfig(r.getInt(15),
+                require(r.length() == 15 || (schema >= 2 && r.length() == 17) || (schema == 3 && r.length() == 20))
+                val config = if (r.length() >= 17) ExperimentConfig(r.getInt(15),
                     CameraBackpressure.valueOf(r.getString(16))) else null
+                val models = if (r.length() == 20) ModelTimings(r.getLong(17), r.getLong(18), r.getLong(19)) else null
                 FrameSample(r.getString(0), r.getLong(1), r.getString(2), r.getBoolean(3),
                     r.getLong(4), r.getLong(5), r.getLong(6), r.getLong(7), r.getLong(8),
-                    r.getLong(9), r.getLong(10), r.getLong(11), r.getLong(12), r.getLong(13), r.getString(14), config)
+                    r.getLong(9), r.getLong(10), r.getLong(11), r.getLong(12), r.getLong(13), r.getString(14), config, models)
             }
             ExperimentRun(item.getLong("saved"), item.getLong("installation"), item.getString("device"), rows)
                 .also(::validateExperiment)
@@ -128,14 +140,15 @@ internal class ExperimentArchiveStore(file: File) {
                 val fields = listOf(r.session, r.frameId, r.mode, r.joint,
                 r.callbackNs, r.detectionEndNs, r.preprocessingEndNs, r.inferenceStartNs, r.inferenceEndNs,
                 r.serverNs, r.requestId, r.analysisEndNs, r.uiQueuedNs, r.uiPublishedNs, r.outcome) +
-                (r.config?.let { listOf(it.intraThreads, it.backpressure.name) } ?: emptyList())
+                (r.config?.let { listOf(it.intraThreads, it.backpressure.name) } ?: emptyList()) +
+                (r.models?.let { listOf(it.scrfdNs, it.miniFasNs, it.edgeFaceNs) } ?: emptyList())
                 rows.put(JSONArray(fields))
             }
             data.put(JSONObject().put("saved", saved.savedAtMs).put("installation", saved.installation)
                 .put("device", saved.device).put("samples", rows))
         }
-        val payload = JSONObject().put("schema", 2).put("runs", data).toString().toByteArray(Charsets.UTF_8)
-        require(payload.size <= 4 * 1024 * 1024)
+        val payload = JSONObject().put("schema", 3).put("runs", data).toString().toByteArray(Charsets.UTF_8)
+        require(payload.size <= MAX_ARCHIVE_BYTES)
         atomic.baseFile.parentFile?.mkdirs()
         val output = atomic.startWrite()
         try { output.write(payload); atomic.finishWrite(output) }

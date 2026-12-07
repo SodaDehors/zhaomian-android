@@ -2,6 +2,7 @@ package com.zhaomian.oslab
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 
 /** Experimental policy must be supplied explicitly and calibrated with course data. */
 internal data class FaceInferencePolicy(
@@ -49,10 +50,12 @@ internal class FaceInferencePipeline private constructor(
         return try { analyzePrepared(prepared) } finally { prepared.clear() }
     }
 
-    fun analyzePrepared(frame: PreparedFaceFrame): FaceInferenceResult {
+    fun analyzePrepared(frame: PreparedFaceFrame, record: ((ModelTimings) -> Unit)? = null): FaceInferenceResult {
         check(!closed) { "Pipeline is closed" }
         val timestampMs = frame.timestampMs
         require(timestampMs >= 0)
+        var miniFasNs = 0L
+        var edgeFaceNs = 0L
         try {
             if (frame.faceCount != 1) {
                 reset()
@@ -68,7 +71,9 @@ internal class FaceInferencePipeline private constructor(
             val continuous = priorTime != null && priorBox != null && timestampMs > priorTime &&
                 timestampMs - priorTime <= policy.maximumFrameGapMs && overlap(priorBox, box) >= policy.minimumFaceOverlap
             if (!continuous) consecutiveFrames = 0
+            val liveStart = SystemClock.elapsedRealtimeNanos()
             val scores = traceStage("zm.minifas") { liveness.classifyPixels(frame.livenessPixels) }
+            miniFasNs = (SystemClock.elapsedRealtimeNanos() - liveStart).coerceAtLeast(1)
             previousTimestampMs = timestampMs
             previousBox = box
             if (scores.live < policy.minimumLiveScore || scores.live <= maxOf(scores.attackClass0, scores.attackClass2)) {
@@ -80,10 +85,15 @@ internal class FaceInferencePipeline private constructor(
                 return FaceInferenceResult.LivenessPending(scores, consecutiveFrames)
             }
             // No feature extraction before this frame passes the temporal liveness gate.
-            return FaceInferenceResult.FeatureReady(scores, traceStage("zm.edgeface") { recognizer.embeddingPixels(frame.recognitionPixels) })
+            val featureStart = SystemClock.elapsedRealtimeNanos()
+            val embedding = traceStage("zm.edgeface") { recognizer.embeddingPixels(frame.recognitionPixels) }
+            edgeFaceNs = (SystemClock.elapsedRealtimeNanos() - featureStart).coerceAtLeast(1)
+            return FaceInferenceResult.FeatureReady(scores, embedding)
         } catch (exception: Exception) {
             reset()
             throw exception
+        } finally {
+            record?.invoke(ModelTimings(miniFasNs = miniFasNs, edgeFaceNs = edgeFaceNs))
         }
     }
 

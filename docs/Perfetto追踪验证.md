@@ -2,6 +2,8 @@
 
 2026-12-05：已接入 Android Trace 标记和本地采集／检查脚本，在 API 35 模拟器保存一次真实系统 Trace，并将其中 15 条完整双进程帧链与同会话 CSV 对齐。记录在开发机本地，没有安装额外分析工具。
 
+2026-12-07 补测了[识别叠层到 SurfaceFlinger 呈现](#识别叠层呈现复核)，并加入相机时间戳校验。
+
 ## 标记与线程
 
 | 标记 | 含义 |
@@ -75,12 +77,29 @@ flowchart TD
         W --> R[Binder 与 AIDL 客户端]
         R --> M[本地特征匹配]
         M --> U[主线程 Compose 状态提交]
+        U --> O[Canvas 叠层绘制]
     end
     S --> C
     R --> I[独立推理服务]
     I --> R
+    O --> F[SurfaceFlinger 合成及呈现]
 ```
 
-完整采集到屏幕显示的时间、HAL／驱动精确归因、受控预热与多轮性能对照、物理安卓设备结果仍待完成。
+Camera HAL 接收和管理采集请求，驱动及传感器负责底层采集。应用通过 Camera2 使用系统相机服务，CameraX 再将图像交给分析回调。Camera2 的时间戳来源声明决定是否能将 `ImageInfo.timestamp` 同 `elapsedRealtimeNanos()` 比较。相机源时间戳只定位一帧采集的源时间，驱动中断、HAL 处理、CameraX 排队各段仍需要各自的时间证据。
+
+## 识别叠层呈现复核
+
+在识别页开启联合推理，保持界面前台。显示帧时间线采集需要 Android API 31 或更高，以及支持 FrameTimeline 的设备。使用[官方 Trace Processor](https://perfetto.dev/docs/analysis/trace-processor)在本机处理。
+
+```powershell
+.\scripts\Capture-Trace.ps1 -Serial emulator-5554 -Seconds 12 -FrameTimeline
+python .\scripts\Inspect-DisplayTimeline.py <Trace路径> --trace-processor <TraceProcessor路径> --output .\test-results\display-timeline\复核输出
+```
+
+工具按会话和帧号对齐 `zm.capture`、`zm.ui`、`zm.draw`。Canvas 绘制必须嵌套在该应用主线程的 `Choreographer#doFrame` 内。随后用 Android 提供的 surface 帧编号匹配应用窗口 FrameTimeline，再用 display 帧编号找到 SurfaceFlinger 的实际呈现时间。没有呈现、掉帧或不完整的帧不计入；同一个分析结果可能重复绘制，以其首次确认呈现计入。此处测量的是分析结果叠层，独立的实时预览帧未逐帧配对。
+
+API 35 模拟器上，单进程、默认 2 个算子内线程、最新帧背压，使用合成前摄无人脸。12 秒 Trace 中确认 112 个分析结果从 CameraX 回调到叠层实际呈现，均值 135.53 ms，P50 129.58 ms，P95 174.15 ms。Trace Processor 未报告 error 或 data-loss 计数，有 37 条 ftrace 配置通知。原始文件 `test-results/display-timeline/20261207-151815-a99699.perfetto-trace`，核对表与摘要位于同目录的 `verified-overlay/`。
+
+Camera2 报告 REALTIME，但在这 112 个已关联帧中，96 个相机时间戳晚于对应的分析回调。报告保留异常计数，采集到呈现统计留空。真机复测时加 `--require-sensor`，要求每个已关联帧都具备顺序一致的 REALTIME 源时间戳。本次还验证了严格模式拒绝这份追踪，旧 Trace 缺少叠层呈现证据时也会被拒绝。
 
 参考：[Android Trace API](https://developer.android.com/reference/android/os/Trace) · [Perfetto Android 采集](https://perfetto.dev/docs/quickstart/android-tracing) · [Perfetto 命令行](https://perfetto.dev/docs/reference/perfetto-cli) · [Ftrace 事件字段定义](https://android.googlesource.com/platform/external/perfetto/+/refs/heads/main/protos/perfetto/trace/ftrace/ftrace_event.proto)。

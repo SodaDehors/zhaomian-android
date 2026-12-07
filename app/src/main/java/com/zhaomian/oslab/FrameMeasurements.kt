@@ -3,6 +3,7 @@ package com.zhaomian.oslab
 import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.TreeMap
 import kotlin.math.ceil
 
 /** Only timings and configuration; never pixels, names, embeddings or matching scores. */
@@ -14,8 +15,17 @@ internal data class FrameSample(
     val analysisEndNs: Long = 0, val uiQueuedNs: Long = 0, val uiPublishedNs: Long = 0,
     val outcome: String = "displayed",
     val config: ExperimentConfig? = null,
+    val models: ModelTimings? = null,
 ) {
     val callbackToUiMs: Double? get() = if (outcome == "displayed" && uiPublishedNs > 0 && uiPublishedNs >= callbackNs) (uiPublishedNs - callbackNs) / 1e6 else null
+}
+
+/** Positive values mark completed stages. Zero means no completed stage was confirmed. */
+internal data class ModelTimings(val scrfdNs: Long = 0, val miniFasNs: Long = 0, val edgeFaceNs: Long = 0) {
+    init {
+        require(scrfdNs >= 0 && miniFasNs >= 0 && edgeFaceNs >= 0)
+        require(edgeFaceNs == 0L || miniFasNs > 0L)
+    }
 }
 
 /** Worker-owned until its immutable snapshot is queued for the main thread. */
@@ -28,10 +38,14 @@ internal class FrameTiming(val session: String, val id: Long, val mode: Inferenc
     var inferenceEndNs = 0L
     var serverNs = 0L
     var requestId = 0L
+    var models = ModelTimings()
+    fun recordDownstream(downstream: ModelTimings) {
+        models = downstream.copy(scrfdNs = models.scrfdNs)
+    }
     fun snapshot(analysisEndNs: Long, uiQueuedNs: Long = 0, outcome: String = "displayed") = FrameSample(
         session, id, mode.name, joint, callbackNs, detectionEndNs, preprocessingEndNs,
         inferenceStartNs, inferenceEndNs, serverNs, requestId, analysisEndNs, uiQueuedNs,
-        outcome = outcome, config = config,
+        outcome = outcome, config = config, models = models,
     )
 }
 
@@ -60,10 +74,14 @@ internal class FrameMeasurementStore(private val capacity: Int = 600) {
     private var session = ""
     private var evicted = 0L
     private val rows = ArrayDeque<FrameSample>()
+    private val experimentRows = TreeMap<Long, FrameSample>()
+    private var captureOverflow = false
     private val mutable = MutableStateFlow(MeasurementSummary())
     val state = mutable.asStateFlow()
     @Synchronized fun begin(session: String) {
         this.session = session; rows.clear(); evicted = 0
+        experimentRows.clear()
+        captureOverflow = false
         mutable.value = MeasurementSummary()
     }
     @Synchronized fun add(sample: FrameSample) {
@@ -71,7 +89,32 @@ internal class FrameMeasurementStore(private val capacity: Int = 600) {
         if (rows.any { it.frameId == sample.frameId }) return
         rows.addLast(sample)
         if (rows.size > capacity) { rows.removeFirst(); evicted++ }
+        retainExperimentFrame(sample)
         mutable.value = summarizeFrames(rows.toList(), evicted)
+    }
+
+    @Synchronized fun experimentSnapshot(): MeasurementSummary =
+        MeasurementSummary(experimentRows.values.toList(), evicted = if (captureOverflow) 1 else 0)
+
+    private fun retainExperimentFrame(sample: FrameSample) {
+        if (!sample.joint || captureOverflow) return
+        val origin = experimentRows[1L]
+        val end = origin?.callbackNs?.plus(EXPERIMENT_WARMUP_NS + EXPERIMENT_DURATION_NS)
+        val last = experimentRows.lastEntry()?.value
+        if (end != null && last != null && sample.callbackNs >= end && last.callbackNs >= end) {
+            if (sample.frameId >= last.frameId) return
+            experimentRows.pollLastEntry()
+        }
+        experimentRows.putIfAbsent(sample.frameId, sample)
+        if (sample.frameId == 1L) {
+            val cutoff = sample.callbackNs + EXPERIMENT_WARMUP_NS + EXPERIMENT_DURATION_NS
+            val boundary = experimentRows.values.firstOrNull { it.callbackNs >= cutoff }
+            if (boundary != null) experimentRows.tailMap(boundary.frameId, false).clear()
+        }
+        if (experimentRows.size > MAX_EXPERIMENT_ROWS) {
+            experimentRows.pollLastEntry()
+            captureOverflow = true
+        }
     }
 }
 
@@ -80,14 +123,18 @@ internal object FrameMeasurements { val store = FrameMeasurementStore() }
 internal fun frameSamplesCsv(samples: List<FrameSample>): String {
     require(samples.map { it.config }.distinct().size <= 1) { "Mixed experiment configuration" }
     val configured = samples.firstOrNull()?.config != null
+    val measured = samples.any { it.models != null }
+    require(!measured || configured && samples.all { it.models != null }) { "Mixed model timing schema" }
     fun field(value: Any): String = "\"" + value.toString().replace("\"", "\"\"") + "\""
     val header = "session,frame_id,mode,joint,callback_ns,detection_end_ns,preprocessing_end_ns,inference_start_ns,inference_end_ns,server_duration_ns,request_id,analysis_end_ns,ui_queued_ns,ui_published_ns,outcome,callback_to_ui_ms" +
-        if (configured) ",ort_intra_threads,camera_backpressure" else ""
-    return header + "\r\n" + samples.joinToString("\r\n", postfix = if (samples.isEmpty()) "" else "\r\n") { s ->
+        (if (configured) ",ort_intra_threads,camera_backpressure" else "") +
+        (if (measured) ",scrfd_run_ns,minifas_run_ns,edgeface_run_ns" else "")
+    return header + "\r\n" + samples.sortedBy { it.frameId }.joinToString("\r\n", postfix = if (samples.isEmpty()) "" else "\r\n") { s ->
         (listOf(s.session, s.frameId, s.mode, s.joint, s.callbackNs, s.detectionEndNs, s.preprocessingEndNs,
             s.inferenceStartNs, s.inferenceEndNs, s.serverNs, s.requestId, s.analysisEndNs, s.uiQueuedNs,
             s.uiPublishedNs, s.outcome, s.callbackToUiMs ?: "") +
-            if (configured) listOf(requireNotNull(s.config).intraThreads, s.config.backpressure.name) else emptyList())
+            (s.config?.let { listOf(it.intraThreads, it.backpressure.name) } ?: emptyList()) +
+            (s.models?.let { listOf(it.scrfdNs, it.miniFasNs, it.edgeFaceNs) } ?: emptyList()))
             .joinToString(",", transform = ::field)
     }
 }

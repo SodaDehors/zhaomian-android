@@ -1,8 +1,13 @@
 package com.zhaomian.oslab
 
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
+import android.os.Build
 import android.os.SystemClock
+import android.os.Trace
 import android.util.Log
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -55,6 +60,9 @@ internal sealed interface DetectionState {
     data class Frame(val detection: CameraDetection, val inferenceDetail: String? = null) : DetectionState
 }
 
+private data class CameraOverlay(val faces: List<DetectedFace> = emptyList(), val frameKey: String? = null)
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 @Composable
 internal fun FrontCameraPreview(
     modifier: Modifier = Modifier,
@@ -76,7 +84,7 @@ internal fun FrontCameraPreview(
         }
     }
     var cameraMessage by remember { mutableStateOf<String?>("正在启动前置摄像头…") }
-    var faces by remember { mutableStateOf<List<DetectedFace>>(emptyList()) }
+    var overlay by remember { mutableStateOf(CameraOverlay()) }
 
     DisposableEffect(preview, owner, experimentalPolicy, mode, config) {
         val session = java.util.UUID.randomUUID().toString()
@@ -85,15 +93,18 @@ internal fun FrontCameraPreview(
         val worker = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "zhaomian-frame-analysis") }
         val active = AtomicBoolean(true)
         val sensorToView = AtomicReference<Matrix?>()
+        val cameraClockRealtime = AtomicBoolean(false)
         // Both inference and resource cleanup run on the same worker.
         var detector: ScrfdDetector? = null
         var pipeline: FaceBackend? = null
         var previousRotation: Int? = null
         var previousDimensions: Pair<Int, Int>? = null
         var analysisFailed = false
+        var reportedMissingTransform = false
         var callbackCount = 0L
         var inferenceCount = 0L
         var discardedCount = 0L
+        var terminalState: DetectionState? = null
         val sessionStartedNs = SystemClock.elapsedRealtimeNanos()
 
         fun stage(message: String) {
@@ -101,9 +112,11 @@ internal fun FrontCameraPreview(
         }
         stage("Camera analysis session starting")
 
-        fun publish(state: DetectionState) {
-            if (!active.get()) return
-            faces = if (state is DetectionState.Frame) state.detection.faces else emptyList()
+        fun publish(state: DetectionState, frameKey: String? = null) {
+            if (!active.get() || terminalState != null) return
+            if (state == DetectionState.ModelMissing || state == DetectionState.Failed ||
+                state == DetectionState.CameraUnavailable) terminalState = state
+            overlay = if (state is DetectionState.Frame) CameraOverlay(state.detection.faces, frameKey) else CameraOverlay()
             report(state)
         }
 
@@ -125,13 +138,19 @@ internal fun FrontCameraPreview(
         val streamObserver = Observer<PreviewView.StreamState> { stream ->
             if (stream == PreviewView.StreamState.STREAMING) {
                 if (!wasStreaming) publish(DetectionState.Waiting)
+                cameraClockRealtime.set(runCatching {
+                    controller.cameraInfo?.let { info ->
+                        Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+                    } == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+                }.getOrDefault(false))
                 wasStreaming = true
                 cameraMessage = null
             } else {
+                cameraClockRealtime.set(false)
                 worker.execute { pipeline?.reset() }
                 if (wasStreaming) publish(DetectionState.Waiting)
                 wasStreaming = false
-                faces = emptyList()
+                overlay = CameraOverlay()
                 cameraMessage = "正在等待前摄画面…"
             }
         }
@@ -157,19 +176,33 @@ internal fun FrontCameraPreview(
                 android.os.Trace.beginSection("zm.frame.${session.take(8)}.f${timing.id}")
                 try {
                     if (!active.get() || analysisFailed) return
-                    callbackCount++
-                    if (callbackCount == 1L) stage("First analysis callback")
                     val readyDetector = detector ?: return
                     val viewMatrix = sensorToView.get() ?: run {
-                        if (callbackCount == 1L || callbackCount % 300L == 0L) stage("Waiting for preview transform")
+                        if (!reportedMissingTransform) stage("Waiting for preview transform")
+                        reportedMissingTransform = true
                         return
                     }
+                    reportedMissingTransform = false
                     val rawToSensor = Matrix()
                     if (!image.imageInfo.sensorToBufferTransformMatrix.invert(rawToSensor)) return
+                    callbackCount++
+                    val frameKey = if (Build.VERSION.SDK_INT >= 29 && Trace.isEnabled()) {
+                        val key = "${session.take(8)}.f${timing.id}"
+                        val clock = if (cameraClockRealtime.get()) 1 else 0
+                        traceStage("zm.capture.$key.c${timing.callbackNs}.t${image.imageInfo.timestamp}.r$clock") {}
+                        key
+                    } else null
+                    if (callbackCount == 1L) {
+                        InferenceRuntime.forSession(session) {
+                            it.copy(analysisResolution = android.util.Size(image.width, image.height),
+                                analysisRotation = image.imageInfo.rotationDegrees)
+                        }
+                        stage("First analysis callback")
+                    }
                     val start = SystemClock.elapsedRealtimeNanos()
                     val frameToView = Matrix().apply { setConcat(viewMatrix, rawToSensor) }
                     var inferenceDetail: String? = null
-                    val mapped = traceStage("zm.detect") { readyDetector.analyze(image) }.use { frame ->
+                    val mapped = traceStage("zm.detect") { readyDetector.analyze(image, timing) }.use { frame ->
                         timing.detectionEndNs = SystemClock.elapsedRealtimeNanos()
                         InferenceRuntime.forSession(session) {
                             it.copy(frameCount = it.frameCount + 1, detectionMs = (SystemClock.elapsedRealtimeNanos() - start) / 1e6, thread = Thread.currentThread().name)
@@ -220,7 +253,8 @@ internal fun FrontCameraPreview(
                         traceStage("zm.ui.${session.take(8)}.f${timing.id}") {
                         if (sensorToView.get() === viewMatrix && cameraMessage == null) {
                             if (active.get()) {
-                                publish(DetectionState.Frame(CameraDetection(mapped, elapsedMs), inferenceDetail))
+                                publish(DetectionState.Frame(CameraDetection(mapped, elapsedMs), inferenceDetail),
+                                    frameKey.takeUnless { inferenceUnavailable })
                                 FrameMeasurements.store.add(sample.copy(uiPublishedNs = SystemClock.elapsedRealtimeNanos()))
                             } else FrameMeasurements.store.add(sample.copy(outcome = "discarded"))
                         } else if (active.get()) {
@@ -264,8 +298,10 @@ internal fun FrontCameraPreview(
                                 pipeline = experimentalPolicy?.let { InferenceRuntime.open(context.applicationContext, it, session, mode, config) }
                                 stage("Models ready")
                             } catch (_: FileNotFoundException) {
+                                analysisFailed = true
                                 main.execute { publish(DetectionState.ModelMissing) }
                             } catch (exception: Exception) {
+                                analysisFailed = true
                                 reportFailure(exception)
                             }
                         }
@@ -302,18 +338,25 @@ internal fun FrontCameraPreview(
         )
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize()) {
-            val accent = Color(0xFF86F3CC)
-            val grid = Color(0xFF9CB2D4).copy(alpha = 0.14f)
-            for (x in 16..size.width.toInt() step 25) {
-                drawLine(grid, Offset(x.toFloat(), 0f), Offset(x.toFloat(), size.height), strokeWidth = 1.dp.toPx())
-            }
-            for (y in 17..size.height.toInt() step 25) {
-                drawLine(grid, Offset(0f, y.toFloat()), Offset(size.width, y.toFloat()), strokeWidth = 1.dp.toPx())
-            }
-            for (face in faces) {
-                val box = face.box
-                drawRect(accent, Offset(box.left, box.top), Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
-                for (point in face.points) drawCircle(accent, radius = 2.5.dp.toPx(), center = Offset(point.x, point.y))
+            val frame = overlay
+            val label = frame.frameKey?.let { "zm.draw.$it" }
+            if (label != null) Trace.beginSection(label)
+            try {
+                val accent = Color(0xFF86F3CC)
+                val grid = Color(0xFF9CB2D4).copy(alpha = 0.14f)
+                for (x in 16..size.width.toInt() step 25) {
+                    drawLine(grid, Offset(x.toFloat(), 0f), Offset(x.toFloat(), size.height), strokeWidth = 1.dp.toPx())
+                }
+                for (y in 17..size.height.toInt() step 25) {
+                    drawLine(grid, Offset(0f, y.toFloat()), Offset(size.width, y.toFloat()), strokeWidth = 1.dp.toPx())
+                }
+                for (face in frame.faces) {
+                    val box = face.box
+                    drawRect(accent, Offset(box.left, box.top), Size(box.right - box.left, box.bottom - box.top), style = Stroke(2.dp.toPx()))
+                    for (point in face.points) drawCircle(accent, radius = 2.5.dp.toPx(), center = Offset(point.x, point.y))
+                }
+            } finally {
+                if (label != null) Trace.endSection()
             }
         }
         Row(
@@ -322,7 +365,7 @@ internal fun FrontCameraPreview(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CameraBadge("前置摄像头", Color.Black.copy(alpha = 0.42f), Color.White)
-            val score = faces.maxOfOrNull(DetectedFace::score)
+            val score = overlay.faces.maxOfOrNull(DetectedFace::score)
             CameraBadge(
                 score?.let { "检测 ${(it * 100).toInt()}%" } ?: "人脸检测",
                 Color(0xFF163A38).copy(alpha = 0.88f),
@@ -330,7 +373,7 @@ internal fun FrontCameraPreview(
             )
         }
         Text(
-            text = when (faces.size) {
+            text = when (overlay.faces.size) {
                 0 -> "请保持正对镜头"
                 1 -> if (experimentalPolicy == null) "人脸检测中 · 可开启联合推理实验" else "联合推理实验中 · 请保持正对镜头"
                 else -> "请确保画面中只有一人"

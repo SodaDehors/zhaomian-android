@@ -162,6 +162,8 @@ internal class RemoteInferenceClient(private val context: Context) {
             }
             val response = requireNotNull(job.response.get())
             timing?.serverNs = response.getLong("serverNs", 0)
+            timing?.recordDownstream(ModelTimings(
+                miniFasNs = response.getLong("miniFasNs"), edgeFaceNs = response.getLong("edgeFaceNs")))
             val elapsed = (SystemClock.elapsedRealtimeNanos() - started) / 1e6
             if (response.getString("kind") != "error") check(ExperimentConfig.read(response) == config)
             val decoded = decodeInferenceResult(response)
