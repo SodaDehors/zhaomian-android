@@ -1,0 +1,7 @@
+platform :ios, '17.0'
+project 'Zhaomian.xcodeproj'
+use_frameworks!
+
+target 'Zhaomian' do
+  pod 'onnxruntime-objc', '1.22.0'
+end
