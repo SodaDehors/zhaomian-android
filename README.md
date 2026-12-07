@@ -6,6 +6,8 @@
 
 [开发清单](开发清单.md) · [文档导航](docs/README.md) · [本版验证与限制](docs/版本状态-20261207.md) · [Figma 设计](https://www.figma.com/design/S71ybgeBlwUNGSv9eRCWpi?node-id=2-22)
 
+仓库内设计材料见[设计说明](docs/design/README.md)，包括页面状态、组件参数和配色快照；可编辑原稿保留在上述 Figma 链接中。
+
 ## 已实现
 
 | 模块 | 当前能力 |
