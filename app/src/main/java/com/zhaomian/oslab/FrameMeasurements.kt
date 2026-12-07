@@ -21,10 +21,11 @@ internal data class FrameSample(
 }
 
 /** Positive values mark completed stages. Zero means no completed stage was confirmed. */
-internal data class ModelTimings(val scrfdNs: Long = 0, val miniFasNs: Long = 0, val edgeFaceNs: Long = 0) {
+internal data class ModelTimings(val scrfdNs: Long = 0, val miniFasNs: Long = 0, val edgeFaceNs: Long = 0,
+                                 val purpose: FramePurpose = FramePurpose.LIVE) {
     init {
         require(scrfdNs >= 0 && miniFasNs >= 0 && edgeFaceNs >= 0)
-        require(edgeFaceNs == 0L || miniFasNs > 0L)
+        require(purpose != FramePurpose.LIVE || edgeFaceNs == 0L || miniFasNs > 0L)
     }
 }
 
@@ -38,6 +39,7 @@ internal class FrameTiming(val session: String, val id: Long, val mode: Inferenc
     var inferenceEndNs = 0L
     var serverNs = 0L
     var requestId = 0L
+    var inferenceProcessId = android.os.Process.myPid()
     var models = ModelTimings()
     fun recordDownstream(downstream: ModelTimings) {
         models = downstream.copy(scrfdNs = models.scrfdNs)

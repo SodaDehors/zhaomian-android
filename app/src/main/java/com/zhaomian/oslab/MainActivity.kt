@@ -204,6 +204,8 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
     var detectionState by remember { mutableStateOf<DetectionState>(DetectionState.Waiting) }
     var retryKey by remember { mutableIntStateOf(0) }
+    var facing by rememberSaveable { mutableStateOf(CameraFacing.FRONT) }
+    var imageTool by remember { mutableStateOf<ImageTool?>(null) }
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
     }
@@ -216,6 +218,15 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { facing = facing.reversed(); detectionState = DetectionState.Waiting }) {
+            Text("切换前后摄像头")
+        }
+        TextButton(onClick = { imageTool = ImageTool.RECOGNITION }) { Text("相册图片识别") }
+    }
+    if (imageTool != null) {
+        ImageToolsDialog(requireNotNull(imageTool)) { imageTool = null }
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -224,10 +235,11 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
             .background(CameraBackground),
         contentAlignment = Alignment.Center,
     ) {
-        if (hasPermission && !paused) {
+        if (hasPermission && !paused && imageTool == null) {
             key(retryKey) {
                 FrontCameraPreview(
                 Modifier.fillMaxSize(), experimentalPolicy,
+                facing = facing,
                 onFeature = { embedding ->
                     try {
                         val stored = FaceTemplateStore(context).list()
@@ -274,7 +286,7 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
         paused -> "预览与检测已暂停"
         else -> when (val current = detectionState) {
             DetectionState.Waiting -> "正在准备人脸检测"
-            DetectionState.CameraUnavailable -> "前摄尚未就绪"
+            DetectionState.CameraUnavailable -> "摄像头尚未就绪，可切换摄像头或重试"
             DetectionState.ModelMissing -> "前摄预览可用。安装包需要包含 SCRFD 模型。"
             DetectionState.Failed -> "检测模型不可用，请检查日志和模型文件。"
             is DetectionState.Frame -> {
@@ -601,6 +613,8 @@ private fun SystemScreen() {
         }
 
         MeasurementPanel(measurements)
+
+        BenchmarkEntry()
 
         SystemCard("进程与线程", trailing = runtime.connection) {
             SystemDetailRow("主进程", "PID ${Process.myPid()}")

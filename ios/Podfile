@@ -2,6 +2,20 @@ platform :ios, '17.0'
 project 'Zhaomian.xcodeproj'
 use_frameworks!
 
+def onnxruntime_dependencies
+  if ENV['ZHAOMIAN_ORT_LOCAL_ROOT']
+    runtime_root = ENV.fetch('ZHAOMIAN_ORT_LOCAL_ROOT')
+    pod 'onnxruntime-c', :path => File.join(runtime_root, 'onnxruntime-c')
+    pod 'onnxruntime-objc', :path => File.join(runtime_root, 'onnxruntime-objc')
+  else
+    pod 'onnxruntime-objc', '1.22.0'
+  end
+end
+
 target 'Zhaomian' do
-  pod 'onnxruntime-objc', '1.22.0'
+  onnxruntime_dependencies
+end
+
+target 'ZhaomianInference' do
+  onnxruntime_dependencies
 end

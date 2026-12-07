@@ -3,6 +3,13 @@ import Combine
 import CoreVideo
 import UIKit
 
+enum CameraFacing: String, CaseIterable {
+    case front, back
+    var position: AVCaptureDevice.Position { self == .front ? .front : .back }
+    var label: String { self == .front ? "前置摄像头" : "后置摄像头" }
+    var reversed: Self { self == .front ? .back : .front }
+}
+
 enum CameraState: Equatable {
     case waiting
     case unavailable(String)
@@ -15,18 +22,21 @@ struct FrameSample {
     let callback: TimeInterval
     let submitted: TimeInterval
     let models: [Double?]
+    let execution: InferenceExecution?
     var latency: Double { (submitted - callback) * 1000 }
 }
 
 struct CaptureMetrics {
     let threads: Int?
     let sessionID: UUID?
+    let mode: InferenceMode
     private(set) var frames: [FrameSample] = []
     private(set) var dropped = 0
 
-    init(threads: Int? = nil, sessionID: UUID? = nil) {
+    init(threads: Int? = nil, sessionID: UUID? = nil, mode: InferenceMode = .single) {
         self.threads = threads
         self.sessionID = sessionID
+        self.mode = mode
     }
 
     mutating func append(_ frame: FrameSample, dropped: Int) {
@@ -46,12 +56,18 @@ struct CaptureMetrics {
     }
 
     var csv: String {
-        let header = "session_id,frame_id,threads,callback_uptime_s,ui_submit_uptime_s,callback_to_ui_ms,scrfd_ms,minifas_ms,edgeface_ms"
+        let header = "session_id,frame_id,threads,callback_uptime_s,ui_submit_uptime_s,callback_to_ui_ms,scrfd_ms,minifas_ms,edgeface_ms,process_mode,host_pid,inference_pid,ipc_request_id,ipc_round_trip_ms,worker_service_ms,detector_input_side"
         guard let sessionID, let threads else { return header }
         let rows = frames.map { f in
             let values: [Double?] = [f.callback, f.submitted, f.latency] + f.models
             let numbers = values.map { value in value.map { String(format: "%.6f", $0) } ?? "" }
-            return ([sessionID.uuidString, String(f.id), String(threads)] + numbers).joined(separator: ",")
+            let ipc = f.execution
+            let execution = [mode == .dual ? "dual" : "single", String(ProcessInfo.processInfo.processIdentifier),
+                ipc.map { String($0.processID) } ?? "", ipc.map { String($0.requestID) } ?? "",
+                ipc?.roundTripMs.map { String(format: "%.6f", $0) } ?? "",
+                ipc?.serviceMs.map { String(format: "%.6f", $0) } ?? ""]
+            return ([sessionID.uuidString, String(f.id), String(threads)] + numbers + execution
+                    + [String(FaceModels.detectorInputSide)]).joined(separator: ",")
         }
         return ([header] + rows).joined(separator: "\n") + "\n"
     }
@@ -61,32 +77,40 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "zhaomian.camera.analysis", qos: .userInitiated)
     private var configured = false
+    private var facing: CameraFacing?
     private var generation: UUID?
     private var joint = false
-    private var models: FaceModels?
+    private var models: FrameAnalyzing?
     private var frameID = 0
     private var dropped = 0
     var onState: ((UUID, CameraState) -> Void)?
     var onFrame: ((UUID, AnalyzedFrame, TimeInterval, Int, Int) -> Void)?
 
-    func start(id: UUID, joint: Bool, threads: Int) {
+    func start(id: UUID, joint: Bool, threads: Int, mode: InferenceMode, facing: CameraFacing) {
         queue.async {
             self.generation = id
             self.joint = joint
             self.frameID = 0
             self.dropped = 0
+            self.models?.close()
             self.models = nil
             do {
-                try self.configure()
+                try self.configure(facing: facing)
                 if !self.session.isRunning { self.session.startRunning() }
             } catch {
                 self.onState?(id, .unavailable(error.localizedDescription))
                 return
             }
             do {
-                let models = try FaceModels(threads: threads)
-                if joint { try models.prepareJoint() }
-                self.models = models
+                if mode == .dual {
+                    if #available(iOS 26.0, *) {
+                        self.models = try RemoteFaceModels(threads: threads, joint: joint)
+                    } else { throw ModelError.invalid("双进程需要 iOS 26 或更新系统") }
+                } else {
+                    let models = try FaceModels(threads: threads)
+                    if joint { try models.prepareJoint() }
+                    self.models = models
+                }
             } catch {
                 self.onState?(id, .modelError(error.localizedDescription))
             }
@@ -96,15 +120,16 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
     func stop() {
         queue.async {
             self.generation = nil
+            self.models?.close()
             self.models = nil
             if self.session.isRunning { self.session.stopRunning() }
         }
     }
 
-    private func configure() throws {
-        guard !configured else { return }
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
-            throw ModelError.invalid("当前设备没有可用前摄。")
+    private func configure(facing: CameraFacing) throws {
+        guard !configured || self.facing != facing else { return }
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: facing.position) else {
+            throw ModelError.invalid("当前设备没有可用的\(facing.label)。")
         }
         let input = try AVCaptureDeviceInput(device: camera)
         let output = AVCaptureVideoDataOutput()
@@ -113,11 +138,24 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
         session.beginConfiguration()
         defer { session.commitConfiguration() }
+        let previousInputs = session.inputs
+        let previousOutputs = session.outputs
+        previousInputs.forEach { session.removeInput($0) }
+        previousOutputs.forEach { session.removeOutput($0) }
+        func restore() {
+            session.inputs.forEach { session.removeInput($0) }
+            session.outputs.forEach { session.removeOutput($0) }
+            previousInputs.forEach { if session.canAddInput($0) { session.addInput($0) } }
+            previousOutputs.forEach { if session.canAddOutput($0) { session.addOutput($0) } }
+        }
         if session.canSetSessionPreset(.vga640x480) { session.sessionPreset = .vga640x480 }
-        guard session.canAddInput(input) else { throw ModelError.invalid("无法接入前置摄像头。") }
+        guard session.canAddInput(input) else {
+            restore()
+            throw ModelError.invalid("无法接入\(facing.label)。")
+        }
         session.addInput(input)
         guard session.canAddOutput(output) else {
-            session.removeInput(input)
+            restore()
             throw ModelError.invalid("无法配置相机图像输出。")
         }
         session.addOutput(output)
@@ -130,6 +168,7 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
         }
         output.setSampleBufferDelegate(self, queue: queue)
         configured = true
+        self.facing = facing
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
@@ -137,10 +176,15 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
         let started = ProcessInfo.processInfo.systemUptime
         guard let generation, let models, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         do {
-            let frame = try models.analyze(buffer, at: started, joint: joint)
+            var frame = try models.analyze(buffer, at: started, joint: joint)
             frameID += 1
+            if frame.execution == nil {
+                frame.execution = InferenceExecution(processID: ProcessInfo.processInfo.processIdentifier,
+                    requestID: frameID, roundTripMs: nil, serviceMs: nil)
+            }
             onFrame?(generation, frame, started, frameID, dropped)
         } catch {
+            self.models?.close()
             self.models = nil
             onState?(generation, .modelError(error.localizedDescription))
         }
@@ -191,7 +235,7 @@ final class CameraModel: ObservableObject {
         if !enrolling {
             var updated = metrics
             updated.append(FrameSample(id: id, callback: callback, submitted: submitted,
-                                       models: frame.modelTimes), dropped: dropped)
+                                       models: frame.modelTimes, execution: frame.execution), dropped: dropped)
             metrics = updated
         }
         self.frame = frame
@@ -207,7 +251,8 @@ final class CameraModel: ObservableObject {
         refreshPermission()
     }
 
-    func start(joint: Bool, threads: Int, enrolling: Bool = false) {
+    func start(joint: Bool, threads: Int, enrolling: Bool = false, mode: InferenceMode = .single,
+               facing: CameraFacing = .front) {
         refreshPermission()
         guard permission == .authorized else { return }
         let id = UUID()
@@ -216,8 +261,8 @@ final class CameraModel: ObservableObject {
         templates = enrolling ? nil : (try? TemplateStore().load())
         frame = nil
         state = .waiting
-        if !enrolling { metrics = CaptureMetrics(threads: threads, sessionID: id) }
-        worker.start(id: id, joint: joint, threads: threads)
+        if !enrolling { metrics = CaptureMetrics(threads: threads, sessionID: id, mode: mode) }
+        worker.start(id: id, joint: joint, threads: threads, mode: mode, facing: facing)
     }
 
     func stop(clearFrame: Bool = true) {

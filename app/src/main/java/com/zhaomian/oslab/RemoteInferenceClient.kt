@@ -161,9 +161,14 @@ internal class RemoteInferenceClient(private val context: Context) {
                 job.ready.await()
             }
             val response = requireNotNull(job.response.get())
+            if (response.getString("kind") != "error") {
+                val pid = response.getInt("pid", -1)
+                check(pid > 0 && pid != android.os.Process.myPid()) { "Expected an independent inference process" }
+                timing?.inferenceProcessId = pid
+            }
             timing?.serverNs = response.getLong("serverNs", 0)
             timing?.recordDownstream(ModelTimings(
-                miniFasNs = response.getLong("miniFasNs"), edgeFaceNs = response.getLong("edgeFaceNs")))
+                miniFasNs = response.getLong("miniFasNs"), edgeFaceNs = response.getLong("edgeFaceNs"), purpose = frame.purpose))
             val elapsed = (SystemClock.elapsedRealtimeNanos() - started) / 1e6
             if (response.getString("kind") != "error") check(ExperimentConfig.read(response) == config)
             val decoded = decodeInferenceResult(response)
@@ -199,8 +204,9 @@ internal class RemoteFaceBackend(
 ) : FaceBackend {
     private var generation = 0
     init { client.connect() }
-    override fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming?): FaceInferenceResult {
-        val prepared = traceStage("zm.preprocess") { prepareFaceFrame(bitmap, faces, timestampMs) }
+    override fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming?,
+                         purpose: FramePurpose): FaceInferenceResult {
+        val prepared = traceStage("zm.preprocess") { prepareFaceFrame(bitmap, faces, timestampMs, purpose) }
         timing?.preprocessingEndNs = SystemClock.elapsedRealtimeNanos()
         return try {
             client.infer(prepared, policy, "$session:$generation", session, timing = timing, config = config).also {

@@ -6,7 +6,15 @@ import UniformTypeIdentifiers
 @main
 struct ZhaomianApp: App {
     var body: some Scene {
-        WindowGroup { ZhaomianView().preferredColorScheme(.light) }
+        WindowGroup {
+            ZhaomianView().preferredColorScheme(.light)
+                .task {
+                    #if DEBUG
+                    await IPCVerification.runIfRequested()
+                    await FeatureVerification.runIfRequested()
+                    #endif
+                }
+        }
     }
 }
 
@@ -74,6 +82,9 @@ private struct ZhaomianView: View {
     @State private var paused = false
     @State private var joint = false
     @State private var threads = 2
+    @State private var processMode = InferenceMode.single
+    @State private var facing = CameraFacing.front
+    @State private var imageTool: ImageTool?
     @State private var retry = 0
     @State private var enrollmentName: String?
     @State private var proposedName = ""
@@ -91,15 +102,20 @@ private struct ZhaomianView: View {
         let threads: Int
         let enrolling: Bool
         let retry: Int
+        let mode: InferenceMode
+        let facing: CameraFacing
     }
 
     private var capture: CaptureRequest? {
-        guard phase == .active, camera.permission == .authorized else { return nil }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--verify-image-tools") { return nil }
+        #endif
+        guard phase == .active, camera.permission == .authorized, imageTool == nil else { return nil }
         if destination == .scan && !paused {
-            return CaptureRequest(joint: joint, threads: threads, enrolling: false, retry: retry)
+            return CaptureRequest(joint: joint, threads: threads, enrolling: false, retry: retry, mode: processMode, facing: facing)
         }
         if destination == .people && enrollmentName != nil {
-            return CaptureRequest(joint: true, threads: threads, enrolling: true, retry: retry)
+            return CaptureRequest(joint: true, threads: threads, enrolling: true, retry: retry, mode: processMode, facing: facing)
         }
         return nil
     }
@@ -112,7 +128,8 @@ private struct ZhaomianView: View {
                 case .scan: scanPage
                 case .people: peoplePage
                 case .system:
-                    SystemPage(metrics: camera.metrics, threads: $threads) { showExperiments = true }
+                    SystemPage(metrics: camera.metrics, threads: $threads, mode: $processMode,
+                               showBenchmark: { imageTool = .benchmark }) { showExperiments = true }
                 }
             }
             .frame(maxWidth: 540)
@@ -128,7 +145,8 @@ private struct ZhaomianView: View {
             if next == .active { camera.refreshPermission() }
         }
         .onChange(of: capture, initial: true) { _, request in
-            if let request { camera.start(joint: request.joint, threads: request.threads, enrolling: request.enrolling) }
+            if let request { camera.start(joint: request.joint, threads: request.threads,
+                                         enrolling: request.enrolling, mode: request.mode, facing: request.facing) }
             else { camera.stop() }
         }
         .onChange(of: destination, initial: true) { _, next in
@@ -139,6 +157,9 @@ private struct ZhaomianView: View {
         .sheet(isPresented: $showConsent) { consentSheet }
         .sheet(isPresented: $showExperiments) {
             ExperimentPage(metrics: camera.metrics)
+        }
+        .sheet(item: $imageTool) { tool in
+            ImageToolsView(tool: tool, mode: processMode, threads: threads)
         }
         .alert("删除本地模板？", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                presenting: pendingDelete) { template in
@@ -161,7 +182,7 @@ private struct ZhaomianView: View {
             Text(destination.title).font(.system(size: 23, weight: .bold))
             Spacer()
             if destination == .scan { Badge("离线运行") }
-            if destination == .system { Badge("单进程") }
+            if destination == .system { Badge(processMode.rawValue) }
         }
         .frame(minHeight: 50)
         .accessibilityAddTraits(.isHeader)
@@ -192,6 +213,11 @@ private struct ZhaomianView: View {
     }
 
     @ViewBuilder private var scanPage: some View {
+        HStack {
+            TextAction("相册图片识别") { imageTool = .recognition }
+            Spacer()
+            TextAction("一键性能对比") { imageTool = .benchmark }
+        }
         preview(paused: paused)
         Card {
             HStack {
@@ -261,7 +287,7 @@ private struct ZhaomianView: View {
             if paused {
                 Text("预览已暂停").foregroundStyle(.white)
             } else if camera.permission == .authorized {
-                CameraPanel(session: camera.session, frame: camera.frame)
+                CameraPanel(session: camera.session, frame: camera.frame, facing: facing) { facing = facing.reversed }
             } else {
                 VStack(spacing: 12) {
                     Text("请允许使用前置摄像头").foregroundStyle(.white)
@@ -408,9 +434,11 @@ private struct ZhaomianView: View {
 private struct CameraPanel: View {
     let session: AVCaptureSession
     let frame: AnalyzedFrame?
+    let facing: CameraFacing
+    let flip: () -> Void
 
     var body: some View {
-        PreviewLayer(session: session)
+        PreviewLayer(session: session, mirrored: facing == .front)
             .overlay {
                 Canvas { context, size in
                     var grid = Path()
@@ -427,8 +455,8 @@ private struct CameraPanel: View {
                     let scale = max(size.width / frame.size.width, size.height / frame.size.height)
                     let x = (size.width - frame.size.width * scale) / 2
                     let y = (size.height - frame.size.height * scale) / 2
-                    let transform = CGAffineTransform(a: -scale, b: 0, c: 0, d: scale,
-                                                      tx: size.width - x, ty: y)
+                    let transform = CGAffineTransform(a: facing == .front ? -scale : scale, b: 0, c: 0, d: scale,
+                                                      tx: facing == .front ? size.width - x : x, ty: y)
                     for face in frame.faces {
                         context.stroke(Path(face.box.applying(transform)), with: .color(Theme.mint), lineWidth: 2)
                         for landmark in face.points {
@@ -442,7 +470,12 @@ private struct CameraPanel: View {
             }
             .overlay(alignment: .top) {
                 HStack {
-                    Badge("前置摄像头", fill: .black.opacity(0.42), ink: .white)
+                    Button(action: flip) {
+                        Label(facing.label, systemImage: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                            .padding(8).background(.black.opacity(0.5), in: Capsule())
+                    }
+                    .accessibilityLabel("切换前后摄像头，当前\(facing.label)")
                     Spacer()
                     let score = frame?.faces.map(\.score).max()
                     Badge(score.map { "检测 \(Int($0 * 100))%" } ?? "人脸检测",
@@ -454,6 +487,7 @@ private struct CameraPanel: View {
 }
 
 private final class CameraPreviewView: UIView {
+    var mirrored = true
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
 
@@ -463,23 +497,28 @@ private final class CameraPreviewView: UIView {
         if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = true
+            connection.isVideoMirrored = mirrored
         }
     }
 }
 
 private struct PreviewLayer: UIViewRepresentable {
     let session: AVCaptureSession
+    let mirrored: Bool
 
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
         view.preview.videoGravity = .resizeAspectFill
         view.preview.session = session
+        view.mirrored = mirrored
         view.backgroundColor = .clear
         return view
     }
 
-    func updateUIView(_ view: CameraPreviewView, context: Context) { view.setNeedsLayout() }
+    func updateUIView(_ view: CameraPreviewView, context: Context) {
+        view.mirrored = mirrored
+        view.setNeedsLayout()
+    }
 }
 
 private struct DestinationIcon: View {
@@ -598,17 +637,23 @@ private struct TextAction: View {
 private struct SystemPage: View {
     let metrics: CaptureMetrics
     @Binding var threads: Int
+    @Binding var mode: InferenceMode
+    let showBenchmark: () -> Void
     let showExperiments: () -> Void
     @State private var modelStatus: [ModelFile: String] = [:]
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 3) {
-                Option("单进程", selected: true) {}
-                Option("双进程", selected: false) {}.disabled(true)
+                ForEach(InferenceMode.allCases) { choice in
+                    Option(choice.rawValue, selected: mode == choice) { mode = choice }
+                        .disabled(choice == .dual && !InferenceMode.supportsDual)
+                }
             }
             .padding(4)
             .background(Theme.border, in: RoundedRectangle(cornerRadius: 12))
+            Text("设置在返回识别后生效。以下数据来自最近一次采集。")
+                .font(.system(size: 12)).foregroundStyle(Theme.detail)
             Card {
                 HStack {
                     Text("实验配置").font(.system(size: 16, weight: .medium))
@@ -621,16 +666,25 @@ private struct SystemPage: View {
                     }
                 }
                 DetailRow("相机背压", "仅保留最新帧")
-                DetailRow("推理进程", "iOS 本机单进程")
+                DetailRow("检测输入", "320 × 320 · 两种进程模式一致")
+                DetailRow("下次推理模式", mode == .dual ? "独立推理进程 · XPC" : "主应用进程")
+                if !InferenceMode.supportsDual {
+                    Text("双进程需要 iOS 26 或更新系统。")
+                        .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                }
             }
             HStack(spacing: 8) {
                 metric("分析 FPS", milliseconds(metrics.fps, suffix: ""))
                 metric("回调 → 提交 P95", milliseconds(metrics.p95(metrics.frames.map(\.latency))))
-                metric("IPC 往返", "—")
+                metric("IPC 往返（含推理）", milliseconds(metrics.frames.last?.execution?.roundTripMs))
             }
             Card {
                 Text("系统详情").font(.system(size: 16, weight: .medium))
                 DetailRow("主进程 PID", String(ProcessInfo.processInfo.processIdentifier))
+                DetailRow("上次采集模式", metrics.sessionID == nil ? "尚无数据" : metrics.mode.rawValue)
+                DetailRow("推理进程 PID", metrics.frames.last?.execution.map { String($0.processID) } ?? "—")
+                DetailRow("IPC 已完成请求", metrics.mode == .dual
+                          ? metrics.frames.last?.execution.map { String($0.requestID) } ?? "0" : "—")
                 DetailRow("相机工作队列", "zhaomian.camera.analysis")
                 DetailRow("样本", "\(metrics.frames.count) 帧")
                 DetailRow("相机报告丢帧", metrics.frames.isEmpty ? "—" : String(metrics.dropped))
@@ -656,6 +710,7 @@ private struct SystemPage: View {
                     DetailRow(model.filename, modelStatus[model] ?? "检查中")
                 }
             }
+            PrimaryAction("一键性能对比", action: showBenchmark)
             PrimaryAction("查看实验对照", action: showExperiments)
         }
         .task {
@@ -743,7 +798,17 @@ private struct ExperimentPage: View {
                 .background(Theme.border, in: RoundedRectangle(cornerRadius: 12))
                 switch tab {
                 case "进程":
-                    Information("单进程", "当前 iOS 版的相机与推理运行在同一应用进程中。")
+                    Information(metrics.mode.rawValue, metrics.mode == .dual
+                        ? "相机与界面留在主进程，三模型在独立扩展进程计算；通过 XPC 交换帧与结果。"
+                        : "相机、界面与模型推理运行在同一应用进程。")
+                    Card {
+                        DetailRow("主进程 PID", String(ProcessInfo.processInfo.processIdentifier))
+                        DetailRow("推理进程 PID", metrics.frames.last?.execution.map { String($0.processID) } ?? "—")
+                        DetailRow("IPC 往返 P95（含推理）", milliseconds(metrics.p95(
+                            metrics.frames.compactMap { $0.execution?.roundTripMs })))
+                        Text("双进程的两个 PID 应不同。通信往返包含推理、帧复制与编码时间。")
+                            .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                    }
                 case "线程":
                     Card {
                         DetailRow("本次推理线程", metrics.threads.map { String($0) } ?? "尚无数据")
@@ -785,7 +850,7 @@ private func milliseconds(_ value: Double?, suffix: String = " ms") -> String {
     value.map { String(format: "%.1f", $0) + suffix } ?? "—"
 }
 
-private struct CSVFile: FileDocument {
+struct CSVFile: FileDocument {
     static var readableContentTypes: [UTType] { [.commaSeparatedText] }
     let text: String
     init(text: String) { self.text = text }

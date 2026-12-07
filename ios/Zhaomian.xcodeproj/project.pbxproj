@@ -1,129 +1,458 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
+	classes = {
+	};
 	objectVersion = 56;
 	objects = {
-		8A0000000000000000000001 = {
-			isa = PBXProject;
-			attributes = {
-				LastUpgradeCheck = 1600;
-				TargetAttributes = {
-					8A0000000000000000000002 = {CreatedOnToolsVersion = 16.0; };
-				};
-			};
-			buildConfigurationList = 8A0000000000000000000008;
-			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = "zh-Hans";
-			hasScannedForEncodings = 0;
-			knownRegions = ("zh-Hans", en, Base);
-			mainGroup = 8A0000000000000000000003;
-			productRefGroup = 8A0000000000000000000005;
-			projectDirPath = "";
-			projectRoot = "";
-			targets = (8A0000000000000000000002,);
+
+/* Begin PBXBuildFile section */
+		2BA45CAE3E5BC98963517A80 /* ZhaomianInference.appex in Embed Inference Extension */ = {isa = PBXBuildFile; fileRef = 1FB4A8E617B9CA1D9B01AF5D /* ZhaomianInference.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		50A3C9A5711316C5281701D9 /* InferenceIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D934E0AD9A27D25F30DF25 /* InferenceIPC.swift */; };
+		618A55245121315904079079 /* InferenceIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D934E0AD9A27D25F30DF25 /* InferenceIPC.swift */; };
+		673DDB26C860B4ADE7EDC946 /* Pods_ZhaomianInference.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4A9A9343B35C830B1286FC5 /* Pods_ZhaomianInference.framework */; };
+		80FF3991BB1ED5AA693A4809 /* FeatureVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777AD7A5CE94E0A1AF54628C /* FeatureVerification.swift */; };
+		87264BF40AB5AE9062D1B666 /* IPCVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD10532B721D8A04E5FEA394 /* IPCVerification.swift */; };
+		88587A2A086363A842F5FE2D /* ImageTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8327BEA0BFBB06B3D2B744 /* ImageTools.swift */; };
+		8A0000000000000000000031 /* ZhaomianApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000021 /* ZhaomianApp.swift */; };
+		8A0000000000000000000032 /* Camera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000022 /* Camera.swift */; };
+		8A0000000000000000000033 /* FaceGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000023 /* FaceGeometry.swift */; };
+		8A0000000000000000000034 /* FaceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000024 /* FaceModels.swift */; };
+		8A0000000000000000000035 /* TemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000025 /* TemplateStore.swift */; };
+		8A0000000000000000000036 /* tokens.json in Resources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000026 /* tokens.json */; };
+		B0ECB902429985F13B907D57 /* FaceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000024 /* FaceModels.swift */; };
+		C4B9FE9FFCF3BDB3CCCFCE81 /* RemoteFaceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E27CA4F3D6D8151899F8A92 /* RemoteFaceModels.swift */; };
+		CC66F36E6BED2736350EBE0C /* Pods_Zhaomian.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9A1C6321E13A4381B26CDFEF /* Pods_Zhaomian.framework */; };
+		E7AAE5D2B7BA3568CCF12C74 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B5D484CA7C5398E9581A654D /* Foundation.framework */; };
+		F44F29999F929CABEE428724 /* FaceGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A0000000000000000000023 /* FaceGeometry.swift */; };
+		F64C71BF3F23AD4193036660 /* InferenceExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947D1670C1E9E7C8135CDDBD /* InferenceExtension.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		DA50825BC4D25D54E00022EF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A8DB7FD20675A4F700C280FE;
+			remoteInfo = ZhaomianInference;
 		};
-		8A0000000000000000000002 = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 8A0000000000000000000009;
-			buildPhases = (
-				8A0000000000000000000010,
-				8A0000000000000000000011,
-				8A0000000000000000000012,
-				8A0000000000000000000013,
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		94163FA2781617E04334F0E2 /* Embed Inference Extension */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				2BA45CAE3E5BC98963517A80 /* ZhaomianInference.appex in Embed Inference Extension */,
 			);
-			buildRules = ();
-			dependencies = ();
-			name = Zhaomian;
-			productName = Zhaomian;
-			productReference = 8A0000000000000000000006;
-			productType = "com.apple.product-type.application";
+			name = "Embed Inference Extension";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0E27CA4F3D6D8151899F8A92 /* RemoteFaceModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemoteFaceModels.swift; sourceTree = "<group>"; };
+		1FB4A8E617B9CA1D9B01AF5D /* ZhaomianInference.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ZhaomianInference.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2009F99A92FACE30E6C42645 /* Pods-ZhaomianInference.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ZhaomianInference.release.xcconfig"; path = "Target Support Files/Pods-ZhaomianInference/Pods-ZhaomianInference.release.xcconfig"; sourceTree = "<group>"; };
+		70431481CDC51D5FFF3C3A3E /* Pods-ZhaomianInference.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ZhaomianInference.debug.xcconfig"; path = "Target Support Files/Pods-ZhaomianInference/Pods-ZhaomianInference.debug.xcconfig"; sourceTree = "<group>"; };
+		777AD7A5CE94E0A1AF54628C /* FeatureVerification.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeatureVerification.swift; sourceTree = "<group>"; };
+		8A0000000000000000000006 /* Zhaomian.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Zhaomian.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8A0000000000000000000021 /* ZhaomianApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhaomianApp.swift; sourceTree = "<group>"; };
+		8A0000000000000000000022 /* Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
+		8A0000000000000000000023 /* FaceGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceGeometry.swift; sourceTree = "<group>"; };
+		8A0000000000000000000024 /* FaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceModels.swift; sourceTree = "<group>"; };
+		8A0000000000000000000025 /* TemplateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateStore.swift; sourceTree = "<group>"; };
+		8A0000000000000000000026 /* tokens.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = tokens.json; path = ../docs/design/tokens.json; sourceTree = SOURCE_ROOT; };
+		947D1670C1E9E7C8135CDDBD /* InferenceExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InferenceExtension.swift; sourceTree = "<group>"; };
+		999C4B3CFBE588D22C4DFFC3 /* Pods-Zhaomian.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Zhaomian.release.xcconfig"; path = "Target Support Files/Pods-Zhaomian/Pods-Zhaomian.release.xcconfig"; sourceTree = "<group>"; };
+		9A1C6321E13A4381B26CDFEF /* Pods_Zhaomian.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Zhaomian.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A4A9A9343B35C830B1286FC5 /* Pods_ZhaomianInference.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ZhaomianInference.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		B5D484CA7C5398E9581A654D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		B8014A48DCBB71E6B7E9DEAE /* Pods-Zhaomian.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Zhaomian.debug.xcconfig"; path = "Target Support Files/Pods-Zhaomian/Pods-Zhaomian.debug.xcconfig"; sourceTree = "<group>"; };
+		C5D934E0AD9A27D25F30DF25 /* InferenceIPC.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InferenceIPC.swift; sourceTree = "<group>"; };
+		CD10532B721D8A04E5FEA394 /* IPCVerification.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IPCVerification.swift; sourceTree = "<group>"; };
+		DE8327BEA0BFBB06B3D2B744 /* ImageTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageTools.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8A0000000000000000000011 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC66F36E6BED2736350EBE0C /* Pods_Zhaomian.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3F4A956D9B83EE51EDB908C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7AAE5D2B7BA3568CCF12C74 /* Foundation.framework in Frameworks */,
+				673DDB26C860B4ADE7EDC946 /* Pods_ZhaomianInference.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4B3EDD327632A1796A225DED /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				B8014A48DCBB71E6B7E9DEAE /* Pods-Zhaomian.debug.xcconfig */,
+				999C4B3CFBE588D22C4DFFC3 /* Pods-Zhaomian.release.xcconfig */,
+				2009F99A92FACE30E6C42645 /* Pods-ZhaomianInference.release.xcconfig */,
+				70431481CDC51D5FFF3C3A3E /* Pods-ZhaomianInference.debug.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
 		};
 		8A0000000000000000000003 = {
 			isa = PBXGroup;
-			children = (8A0000000000000000000004, 8A0000000000000000000026, 8A0000000000000000000005);
+			children = (
+				8A0000000000000000000004 /* Zhaomian */,
+				8A0000000000000000000026 /* tokens.json */,
+				8A0000000000000000000005 /* Products */,
+				4B3EDD327632A1796A225DED /* Pods */,
+				E461907C1624BB75C0D47C29 /* Frameworks */,
+				B836E4171BAEF5BD6700D192 /* ZhaomianInference */,
+			);
 			sourceTree = "<group>";
 		};
-		8A0000000000000000000004 = {
+		8A0000000000000000000004 /* Zhaomian */ = {
 			isa = PBXGroup;
 			children = (
-				8A0000000000000000000021, 8A0000000000000000000022, 8A0000000000000000000023,
-				8A0000000000000000000024, 8A0000000000000000000025,
+				8A0000000000000000000021 /* ZhaomianApp.swift */,
+				8A0000000000000000000022 /* Camera.swift */,
+				8A0000000000000000000023 /* FaceGeometry.swift */,
+				8A0000000000000000000024 /* FaceModels.swift */,
+				8A0000000000000000000025 /* TemplateStore.swift */,
+				C5D934E0AD9A27D25F30DF25 /* InferenceIPC.swift */,
+				0E27CA4F3D6D8151899F8A92 /* RemoteFaceModels.swift */,
+				CD10532B721D8A04E5FEA394 /* IPCVerification.swift */,
+				DE8327BEA0BFBB06B3D2B744 /* ImageTools.swift */,
+				777AD7A5CE94E0A1AF54628C /* FeatureVerification.swift */,
 			);
 			path = Zhaomian;
 			sourceTree = "<group>";
 		};
-		8A0000000000000000000005 = {
+		8A0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
-			children = (8A0000000000000000000006,);
+			children = (
+				8A0000000000000000000006 /* Zhaomian.app */,
+				1FB4A8E617B9CA1D9B01AF5D /* ZhaomianInference.appex */,
+			);
 			name = Products;
 			sourceTree = "<group>";
 		};
-		8A0000000000000000000006 = {
-			isa = PBXFileReference;
-			explicitFileType = wrapper.application;
-			includeInIndex = 0;
-			path = Zhaomian.app;
-			sourceTree = BUILT_PRODUCTS_DIR;
+		AAE835CEE476317E23F1EC7E /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				B5D484CA7C5398E9581A654D /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
 		};
-		8A0000000000000000000008 = {
-			isa = XCConfigurationList;
-			buildConfigurations = (8A0000000000000000000041, 8A0000000000000000000042);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
+		B836E4171BAEF5BD6700D192 /* ZhaomianInference */ = {
+			isa = PBXGroup;
+			children = (
+				947D1670C1E9E7C8135CDDBD /* InferenceExtension.swift */,
+			);
+			name = ZhaomianInference;
+			path = ZhaomianInference;
+			sourceTree = "<group>";
 		};
-		8A0000000000000000000009 = {
-			isa = XCConfigurationList;
-			buildConfigurations = (8A0000000000000000000043, 8A0000000000000000000044);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
+		E461907C1624BB75C0D47C29 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				9A1C6321E13A4381B26CDFEF /* Pods_Zhaomian.framework */,
+				AAE835CEE476317E23F1EC7E /* iOS */,
+				A4A9A9343B35C830B1286FC5 /* Pods_ZhaomianInference.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
 		};
-		8A0000000000000000000010 = {
-			isa = PBXSourcesBuildPhase;
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8A0000000000000000000002 /* Zhaomian */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8A0000000000000000000009 /* Build configuration list for PBXNativeTarget "Zhaomian" */;
+			buildPhases = (
+				A6CC3A4B36716455686913EE /* [CP] Check Pods Manifest.lock */,
+				8A0000000000000000000010 /* Sources */,
+				8A0000000000000000000011 /* Frameworks */,
+				8A0000000000000000000012 /* Resources */,
+				8A0000000000000000000013 /* Copy Local ONNX Models */,
+				94163FA2781617E04334F0E2 /* Embed Inference Extension */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				760A86528DC1172E0108E165 /* PBXTargetDependency */,
+			);
+			name = Zhaomian;
+			productName = Zhaomian;
+			productReference = 8A0000000000000000000006 /* Zhaomian.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A8DB7FD20675A4F700C280FE /* ZhaomianInference */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AD592CC7930E7E069C43D9EB /* Build configuration list for PBXNativeTarget "ZhaomianInference" */;
+			buildPhases = (
+				5493C593D85E1528DD2E5E9A /* [CP] Check Pods Manifest.lock */,
+				BD4FA0BCCCC3DA4DE0F01B90 /* Sources */,
+				D3F4A956D9B83EE51EDB908C /* Frameworks */,
+				A124AAA157B6ECF57C087BD9 /* Resources */,
+				9BAFA2F1FE09B46E8C0A22D7 /* Copy Local ONNX Models */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZhaomianInference;
+			productName = ZhaomianInference;
+			productReference = 1FB4A8E617B9CA1D9B01AF5D /* ZhaomianInference.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8A0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					8A0000000000000000000002 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = 8A0000000000000000000008 /* Build configuration list for PBXProject "Zhaomian" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = 8A0000000000000000000003;
+			productRefGroup = 8A0000000000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8A0000000000000000000002 /* Zhaomian */,
+				A8DB7FD20675A4F700C280FE /* ZhaomianInference */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		8A0000000000000000000012 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				8A0000000000000000000031, 8A0000000000000000000032, 8A0000000000000000000033,
-				8A0000000000000000000034, 8A0000000000000000000035,
+				8A0000000000000000000036 /* tokens.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		8A0000000000000000000011 = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = ();
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		8A0000000000000000000012 = {
+		A124AAA157B6ECF57C087BD9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (8A0000000000000000000036,);
+			files = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		8A0000000000000000000013 = {
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		5493C593D85E1528DD2E5E9A /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-ZhaomianInference-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		8A0000000000000000000013 /* Copy Local ONNX Models */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = ();
+			files = (
+			);
+			inputPaths = (
+			);
 			name = "Copy Local ONNX Models";
-			outputPaths = ();
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/copy-models.sh\"\n\nif [ \"$CONFIGURATION\" = Debug ] && [ -f \"$SRCROOT/.build/test-inputs/grace_hopper.jpg\" ]; then\n  cp \"$SRCROOT/.build/test-inputs/grace_hopper.jpg\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/verification-face.jpg\"\nfi\n";
+		};
+		9BAFA2F1FE09B46E8C0A22D7 /* Copy Local ONNX Models */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Local ONNX Models";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "/bin/sh \"$SRCROOT/copy-models.sh\"\n";
 		};
-		8A0000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhaomianApp.swift; sourceTree = "<group>"; };
-		8A0000000000000000000022 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
-		8A0000000000000000000023 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceGeometry.swift; sourceTree = "<group>"; };
-		8A0000000000000000000024 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceModels.swift; sourceTree = "<group>"; };
-		8A0000000000000000000025 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateStore.swift; sourceTree = "<group>"; };
-		8A0000000000000000000026 = {isa = PBXFileReference; lastKnownFileType = text.json; name = tokens.json; path = ../docs/design/tokens.json; sourceTree = SOURCE_ROOT; };
-		8A0000000000000000000031 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000021; };
-		8A0000000000000000000032 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000022; };
-		8A0000000000000000000033 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000023; };
-		8A0000000000000000000034 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000024; };
-		8A0000000000000000000035 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000025; };
-		8A0000000000000000000036 = {isa = PBXBuildFile; fileRef = 8A0000000000000000000026; };
-		8A0000000000000000000041 = {
+		A6CC3A4B36716455686913EE /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-Zhaomian-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8A0000000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8A0000000000000000000031 /* ZhaomianApp.swift in Sources */,
+				8A0000000000000000000032 /* Camera.swift in Sources */,
+				8A0000000000000000000033 /* FaceGeometry.swift in Sources */,
+				8A0000000000000000000034 /* FaceModels.swift in Sources */,
+				8A0000000000000000000035 /* TemplateStore.swift in Sources */,
+				618A55245121315904079079 /* InferenceIPC.swift in Sources */,
+				C4B9FE9FFCF3BDB3CCCFCE81 /* RemoteFaceModels.swift in Sources */,
+				87264BF40AB5AE9062D1B666 /* IPCVerification.swift in Sources */,
+				88587A2A086363A842F5FE2D /* ImageTools.swift in Sources */,
+				80FF3991BB1ED5AA693A4809 /* FeatureVerification.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BD4FA0BCCCC3DA4DE0F01B90 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F64C71BF3F23AD4193036660 /* InferenceExtension.swift in Sources */,
+				F44F29999F929CABEE428724 /* FaceGeometry.swift in Sources */,
+				B0ECB902429985F13B907D57 /* FaceModels.swift in Sources */,
+				50A3C9A5711316C5281701D9 /* InferenceIPC.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		760A86528DC1172E0108E165 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = ZhaomianInference;
+			target = A8DB7FD20675A4F700C280FE /* ZhaomianInference */;
+			targetProxy = DA50825BC4D25D54E00022EF /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		433429B22CCF5862C8627FAB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 70431481CDC51D5FFF3C3A3E /* Pods-ZhaomianInference.debug.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EX_ENABLE_EXTENSION_POINT_GENERATION = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ZhaomianInference/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "照面推理服务";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zhaomian.oslab.ios.inference;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		6595CCC7542AA9E74C249F90 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 2009F99A92FACE30E6C42645 /* Pods-ZhaomianInference.release.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EX_ENABLE_EXTENSION_POINT_GENERATION = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ZhaomianInference/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "照面推理服务";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zhaomian.oslab.ios.inference;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		8A0000000000000000000041 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
@@ -134,7 +463,7 @@
 			};
 			name = Debug;
 		};
-		8A0000000000000000000042 = {
+		8A0000000000000000000042 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
@@ -146,40 +475,51 @@
 			};
 			name = Release;
 		};
-		8A0000000000000000000043 = {
+		8A0000000000000000000043 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B8014A48DCBB71E6B7E9DEAE /* Pods-Zhaomian.debug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EX_ENABLE_EXTENSION_POINT_GENERATION = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "照面";
 				INFOPLIST_KEY_NSCameraUsageDescription = "使用前置摄像头在本机进行人脸检测和已授权模板匹配。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zhaomian.oslab.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
-		8A0000000000000000000044 = {
+		8A0000000000000000000044 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 999C4B3CFBE588D22C4DFFC3 /* Pods-Zhaomian.release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EX_ENABLE_EXTENSION_POINT_GENERATION = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "照面";
 				INFOPLIST_KEY_NSCameraUsageDescription = "使用前置摄像头在本机进行人脸检测和已授权模板匹配。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zhaomian.oslab.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -188,6 +528,37 @@
 			};
 			name = Release;
 		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		8A0000000000000000000008 /* Build configuration list for PBXProject "Zhaomian" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8A0000000000000000000041 /* Debug */,
+				8A0000000000000000000042 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8A0000000000000000000009 /* Build configuration list for PBXNativeTarget "Zhaomian" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8A0000000000000000000043 /* Debug */,
+				8A0000000000000000000044 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AD592CC7930E7E069C43D9EB /* Build configuration list for PBXNativeTarget "ZhaomianInference" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6595CCC7542AA9E74C249F90 /* Release */,
+				433429B22CCF5862C8627FAB /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
 	};
-	rootObject = 8A0000000000000000000001;
+	rootObject = 8A0000000000000000000001 /* Project object */;
 }

@@ -30,6 +30,7 @@ class ModelCheckInstrumentation : Instrumentation() {
             "thread-benchmark" -> runThreadBenchmark(targetContext)
             "graph-benchmark" -> runThreadBenchmark(targetContext, optimization = true)
             "fixed-image" -> runFixedImageCheck(targetContext)
+            "photo-tools" -> runImageToolsChecks(targetContext)
             "detector-batch" -> runDetectorBatch(targetContext)
             "model-retry" -> runModelRetry(this)
             "face-scale" -> runFaceScale(targetContext, fixtureId)

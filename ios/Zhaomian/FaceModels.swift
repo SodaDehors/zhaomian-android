@@ -102,27 +102,44 @@ private struct BGRAPixels {
     }
 }
 
-struct AnalyzedFrame {
+struct AnalyzedFrame: Codable {
     let size: CGSize
     let faces: [Detection]
     var detail: String?
     var embedding: [Float]?
     var modelTimes: [Double?]
+    var execution: InferenceExecution? = nil
 }
 
-final class FaceModels {
+protocol FrameAnalyzing: AnyObject {
+    func analyze(_ buffer: CVPixelBuffer, at time: TimeInterval, joint: Bool, purpose: AnalysisPurpose) throws -> AnalyzedFrame
+    func close()
+}
+
+extension FrameAnalyzing {
+    func analyze(_ buffer: CVPixelBuffer, at time: TimeInterval, joint: Bool) throws -> AnalyzedFrame {
+        try analyze(buffer, at: time, joint: joint, purpose: .live)
+    }
+}
+
+final class FaceModels: FrameAnalyzing {
+    // Use the same dynamic SCRFD input in both modes for comparable measurements.
+    // A 640 input exceeds the generic iOS extension's memory budget on the test device.
+    static let detectorInputSide = 320
     private let env: ORTEnv
     private let threads: Int32
+    private let detectorSide: Int
     private let detector: ModelSession
     private var liveness: ModelSession?
     private var recognizer: ModelSession?
     private var gate = LiveGate()
 
-    init(threads: Int) throws {
+    init(threads: Int, detectorSide: Int = FaceModels.detectorInputSide) throws {
         let environment = try ORTEnv(loggingLevel: .warning)
         let count = Int32(threads)
         env = environment
         self.threads = count
+        self.detectorSide = detectorSide
         detector = try ModelSession(.detector, env: environment, threads: count)
     }
 
@@ -131,7 +148,20 @@ final class FaceModels {
         if recognizer == nil { recognizer = try ModelSession(.recognizer, env: env, threads: threads) }
     }
 
-    func analyze(_ buffer: CVPixelBuffer, at time: TimeInterval, joint: Bool) throws -> AnalyzedFrame {
+    func close() {}
+
+    #if DEBUG
+    func verificationOutputs() throws -> [[Float]] {
+        try prepareJoint()
+        guard let liveness, let recognizer else { throw ModelError.invalid("验证模型未加载") }
+        let live = try liveness.run([Float](repeating: 127, count: 3 * 80 * 80), side: 80)
+        let identity = try recognizer.run([Float](repeating: 0, count: 3 * 112 * 112), side: 112)
+        return live + identity
+    }
+    #endif
+
+    func analyze(_ buffer: CVPixelBuffer, at time: TimeInterval, joint: Bool,
+                 purpose: AnalysisPurpose = .live) throws -> AnalyzedFrame {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
             throw ModelError.invalid("无法读取相机帧")
@@ -145,11 +175,11 @@ final class FaceModels {
                                 stride: CVPixelBufferGetBytesPerRow(buffer))
         let size = CGSize(width: pixels.width, height: pixels.height)
         let bounds = CGRect(origin: .zero, size: size)
-        let scale = min(640 / size.width, 640 / size.height)
-        let input = pixels.tensor(side: 640, inverse: .init(scaleX: 1 / scale, y: 1 / scale),
+        let scale = min(CGFloat(detectorSide) / size.width, CGFloat(detectorSide) / size.height)
+        let input = pixels.tensor(side: detectorSide, inverse: .init(scaleX: 1 / scale, y: 1 / scale),
                                   bounds: bounds, blueFirst: false, offset: 127.5, divisor: 128)
-        let (outputs, detectionMs) = try measured { try detector.run(input, side: 640) }
-        let faces = try decodeSCRFD(outputs, scale: scale)
+        let (outputs, detectionMs) = try measured { try detector.run(input, side: detectorSide) }
+        let faces = try decodeSCRFD(outputs, scale: scale, side: detectorSide)
         var frame = AnalyzedFrame(size: size, faces: faces, detail: nil, embedding: nil,
                                   modelTimes: [detectionMs, nil, nil])
         guard joint else { return frame }
@@ -165,6 +195,7 @@ final class FaceModels {
             return frame
         }
         guard let liveness, let recognizer else { throw ModelError.invalid("联合推理模型未就绪") }
+        if purpose != .photo {
         let crop = livenessCrop(face.box, width: pixels.width, height: pixels.height)
         let cropInverse = CGAffineTransform(a: crop.width / 80, b: 0, c: 0, d: crop.height / 80,
                                            tx: crop.minX, ty: crop.minY)
@@ -179,10 +210,11 @@ final class FaceModels {
         let exponentials = logits.map { exp($0 - peak) }
         let total = exponentials.reduce(0, +)
         let live = exponentials[1] / total
-        if !gate.update(box: face.box, time: time, score: live, attack: max(exponentials[0], exponentials[2]) / total) {
+        if purpose == .live && !gate.update(box: face.box, time: time, score: live, attack: max(exponentials[0], exponentials[2]) / total) {
             frame.detail = gate.count == 0 ? String(format: "活体未通过实验阈值 · %.3f", live) :
                 "保持正对镜头 · 活体连续 \(gate.count)/3 帧"
             return frame
+        }
         }
 
         let inverse = try sourceToArcFace(face.points).inverted()
@@ -195,7 +227,7 @@ final class FaceModels {
         let length = sqrt(raw.reduce(0.0) { $0 + Double($1) * Double($1) })
         guard length.isFinite, length > 0 else { throw ModelError.invalid("EdgeFace 特征无法归一化") }
         frame.embedding = raw.map { Float(Double($0) / length) }
-        frame.detail = "活体达到实验阈值"
+        frame.detail = purpose == .live ? "活体达到实验阈值" : "图片测试 · 不作活体判断"
         return frame
     }
 }

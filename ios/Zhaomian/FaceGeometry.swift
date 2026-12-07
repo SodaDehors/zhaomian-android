@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-struct Detection {
+struct Detection: Codable {
     let box: CGRect
     let points: [CGPoint]
     let score: Float
@@ -27,11 +27,11 @@ func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
     return union > 0 ? area / union : 0
 }
 
-func decodeSCRFD(_ outputs: [[Float]], scale: CGFloat) throws -> [Detection] {
+func decodeSCRFD(_ outputs: [[Float]], scale: CGFloat, side: Int = 640) throws -> [Detection] {
     var candidates: [Detection] = []
     guard outputs.count == 9, scale > 0 else { throw ModelError.invalid("SCRFD 输出数量异常") }
     for (index, stride) in [8, 16, 32].enumerated() {
-        let columns = 640 / stride
+        let columns = side / stride
         let count = columns * columns * 2
         let scores = outputs[index], boxes = outputs[index + 3], points = outputs[index + 6]
         guard scores.count == count, boxes.count == count * 4, points.count == count * 10 else {

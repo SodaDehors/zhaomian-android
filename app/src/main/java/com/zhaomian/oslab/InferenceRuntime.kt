@@ -62,13 +62,15 @@ internal object InferenceRuntime {
 }
 
 internal interface FaceBackend : AutoCloseable {
-    fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming? = null): FaceInferenceResult
+    fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming? = null,
+                purpose: FramePurpose = FramePurpose.LIVE): FaceInferenceResult
     fun reset()
 }
 
 private class LocalFaceBackend(private val pipeline: FaceInferencePipeline, private val session: String) : FaceBackend {
     private val permit = java.util.concurrent.Semaphore(1)
-    override fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming?): FaceInferenceResult {
+    override fun analyze(bitmap: Bitmap, faces: List<DetectedFace>, timestampMs: Long, timing: FrameTiming?,
+                         purpose: FramePurpose): FaceInferenceResult {
         if (!permit.tryAcquire()) {
             InferenceRuntime.forSession(session) { it.copy(rejected = it.rejected + 1) }
             return FaceInferenceResult.Unavailable("本地推理繁忙，已跳过")
@@ -76,7 +78,7 @@ private class LocalFaceBackend(private val pipeline: FaceInferencePipeline, priv
         val start = SystemClock.elapsedRealtimeNanos()
         InferenceRuntime.forSession(session) { it.copy(requests = it.requests + 1, lastRequest = it.requests + 1, inFlight = 1, permits = 0, thread = Thread.currentThread().name) }
         return try {
-            val prepared = traceStage("zm.preprocess") { prepareFaceFrame(bitmap, faces, timestampMs) }
+            val prepared = traceStage("zm.preprocess") { prepareFaceFrame(bitmap, faces, timestampMs, purpose) }
             timing?.preprocessingEndNs = SystemClock.elapsedRealtimeNanos()
             timing?.inferenceStartNs = SystemClock.elapsedRealtimeNanos()
             val result = try {

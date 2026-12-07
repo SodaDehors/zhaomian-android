@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +50,7 @@ internal fun EnrollmentScreen(name: String, onCancel: () -> Unit, onSaved: (Stri
     var candidate by remember { mutableStateOf<FloatArray?>(null) }
     var message by remember { mutableStateOf("请正对镜头，保持画面中只有本人。") }
     var saving by remember { mutableStateOf(false) }
+    var facing by rememberSaveable { mutableStateOf(CameraFacing.FRONT) }
     var hasPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -76,9 +78,11 @@ internal fun EnrollmentScreen(name: String, onCancel: () -> Unit, onSaved: (Stri
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (candidate == null && !saving && hasPermission) {
+            TextButton(onClick = { facing = facing.reversed() }) { Text("切换前后摄像头 · ${facing.label}") }
             FrontCameraPreview(
                 modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(24.dp)),
                 experimentalPolicy = policy,
+                facing = facing,
                 onFeature = { embedding ->
                     if (captureArmed.compareAndSet(true, false)) {
                         val copy = embedding.copyOf()
@@ -94,7 +98,7 @@ internal fun EnrollmentScreen(name: String, onCancel: () -> Unit, onSaved: (Stri
             ) { state ->
                 message = when (state) {
                     DetectionState.Waiting -> "正在加载模型，请稍候…"
-                    DetectionState.CameraUnavailable -> "前置摄像头不可用，请取消后重试。"
+                    DetectionState.CameraUnavailable -> "摄像头不可用，请切换后重试。"
                     DetectionState.ModelMissing -> "模型文件缺失，无法注册。"
                     DetectionState.Failed -> "推理失败，请取消后重试。"
                     is DetectionState.Frame -> state.inferenceDetail ?: "正在检测人脸…"

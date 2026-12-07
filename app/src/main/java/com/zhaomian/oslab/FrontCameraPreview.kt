@@ -60,6 +60,12 @@ internal sealed interface DetectionState {
     data class Frame(val detection: CameraDetection, val inferenceDetail: String? = null) : DetectionState
 }
 
+internal enum class CameraFacing(val label: String) {
+    FRONT("前置摄像头"), BACK("后置摄像头");
+    val selector: CameraSelector get() = if (this == FRONT) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+    fun reversed() = if (this == FRONT) BACK else FRONT
+}
+
 private data class CameraOverlay(val faces: List<DetectedFace> = emptyList(), val frameKey: String? = null)
 
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
@@ -68,6 +74,7 @@ internal fun FrontCameraPreview(
     modifier: Modifier = Modifier,
     experimentalPolicy: FaceInferencePolicy? = null,
     onFeature: ((FloatArray) -> String)? = null,
+    facing: CameraFacing = CameraFacing.FRONT,
     onDetection: (DetectionState) -> Unit,
 ) {
     val context = LocalContext.current
@@ -83,10 +90,10 @@ internal fun FrontCameraPreview(
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
-    var cameraMessage by remember { mutableStateOf<String?>("正在启动前置摄像头…") }
+    var cameraMessage by remember(facing) { mutableStateOf<String?>("正在启动${facing.label}…") }
     var overlay by remember { mutableStateOf(CameraOverlay()) }
 
-    DisposableEffect(preview, owner, experimentalPolicy, mode, config) {
+    DisposableEffect(preview, owner, experimentalPolicy, mode, config, facing) {
         val session = java.util.UUID.randomUUID().toString()
         InferenceRuntime.beginSession(session)
         val main = ContextCompat.getMainExecutor(context)
@@ -127,7 +134,7 @@ internal fun FrontCameraPreview(
 
         publish(DetectionState.Waiting)
         val controller = LifecycleCameraController(context).apply {
-            cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+            cameraSelector = facing.selector
             setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
             setImageAnalysisBackpressureStrategy(if (config.backpressure == CameraBackpressure.KEEP_ONLY_LATEST)
                 ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST else ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
@@ -151,7 +158,7 @@ internal fun FrontCameraPreview(
                 if (wasStreaming) publish(DetectionState.Waiting)
                 wasStreaming = false
                 overlay = CameraOverlay()
-                cameraMessage = "正在等待前摄画面…"
+                cameraMessage = "正在等待${facing.label}画面…"
             }
         }
         preview.previewStreamState.observe(owner, streamObserver)
@@ -227,6 +234,10 @@ internal fun FrontCameraPreview(
                                     is FaceInferenceResult.Unavailable -> result.reason
                                     is FaceInferenceResult.LivenessPending -> "实验活体：连续 ${result.consecutiveFrames}/${experimentalPolicy?.requiredConsecutiveFrames} 帧 · 分数 ${"%.3f".format(result.scores.live)}"
                                     is FaceInferenceResult.LivenessRejected -> "实验活体：未达到阈值 · 分数 ${"%.3f".format(result.scores.live)}"
+                                    is FaceInferenceResult.PhotoFeatureReady -> {
+                                        result.embedding.fill(0f)
+                                        "图片结果不用于实时活体或注册"
+                                    }
                                     is FaceInferenceResult.FeatureReady -> {
                                         try {
                                             if (active.get()) traceStage("zm.match") { handleFeature?.invoke(result.embedding) }
@@ -279,8 +290,8 @@ internal fun FrontCameraPreview(
             if (active.get()) {
                 try {
                     controller.initializationFuture.get()
-                    if (!controller.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
-                        cameraMessage = "这台设备没有可用的前置摄像头"
+                    if (!controller.hasCamera(facing.selector)) {
+                        cameraMessage = "这台设备没有可用的${facing.label}"
                         publish(DetectionState.CameraUnavailable)
                     } else {
                         // Register before PreviewView attaches: CameraController does not replay
@@ -364,7 +375,7 @@ internal fun FrontCameraPreview(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CameraBadge("前置摄像头", Color.Black.copy(alpha = 0.42f), Color.White)
+            CameraBadge(facing.label, Color.Black.copy(alpha = 0.42f), Color.White)
             val score = overlay.faces.maxOfOrNull(DetectedFace::score)
             CameraBadge(
                 score?.let { "检测 ${(it * 100).toInt()}%" } ?: "人脸检测",

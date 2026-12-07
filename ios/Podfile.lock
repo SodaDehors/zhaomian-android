@@ -1,0 +1,24 @@
+PODS:
+  - onnxruntime-c (1.22.0)
+  - onnxruntime-objc (1.22.0):
+    - onnxruntime-objc/Core (= 1.22.0)
+  - onnxruntime-objc/Core (1.22.0):
+    - onnxruntime-c (= 1.22.0)
+
+DEPENDENCIES:
+  - onnxruntime-c (from `.build/onnxruntime-c`)
+  - onnxruntime-objc (from `.build/onnxruntime-objc`)
+
+EXTERNAL SOURCES:
+  onnxruntime-c:
+    :path: ".build/onnxruntime-c"
+  onnxruntime-objc:
+    :path: ".build/onnxruntime-objc"
+
+SPEC CHECKSUMS:
+  onnxruntime-c: 7f778680e96145956c0a31945f260321eed2611a
+  onnxruntime-objc: 83d28b87525bd971259a66e153ea32b5d023de19
+
+PODFILE CHECKSUM: 1db90ffdceab329e6702996165e4f5331df4c2f0
+
+COCOAPODS: 1.17.0

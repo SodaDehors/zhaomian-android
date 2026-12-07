@@ -81,6 +81,7 @@ class FaceInferenceService : Service() {
                         })
                     } finally {
                         (result as? FaceInferenceResult.FeatureReady)?.embedding?.fill(0f)
+                        (result as? FaceInferenceResult.PhotoFeatureReady)?.embedding?.fill(0f)
                         frame?.clear()
                         request.getIntArray("livePixels")?.fill(0)
                         request.getIntArray("facePixels")?.fill(0)

@@ -28,6 +28,8 @@ internal sealed interface FaceInferenceResult {
     data class LivenessRejected(val scores: LivenessResult) : FaceInferenceResult
     /** Transient feature only. Persisting it requires the separate registration consent flow. */
     data class FeatureReady(val scores: LivenessResult, val embedding: FloatArray) : FaceInferenceResult
+    /** Static-image output cannot be used by the live registration path. */
+    data class PhotoFeatureReady(val embedding: FloatArray) : FaceInferenceResult
 }
 
 /**
@@ -66,6 +68,18 @@ internal class FaceInferencePipeline private constructor(
                 return FaceInferenceResult.FaceOutOfFrame
             }
             val box = requireNotNull(frame.box)
+            if (frame.purpose != FramePurpose.LIVE) {
+                reset()
+                if (frame.purpose == FramePurpose.BENCHMARK) {
+                    val started = SystemClock.elapsedRealtimeNanos()
+                    liveness.classifyPixels(frame.livenessPixels)
+                    miniFasNs = (SystemClock.elapsedRealtimeNanos() - started).coerceAtLeast(1)
+                }
+                val started = SystemClock.elapsedRealtimeNanos()
+                val embedding = recognizer.embeddingPixels(frame.recognitionPixels)
+                edgeFaceNs = (SystemClock.elapsedRealtimeNanos() - started).coerceAtLeast(1)
+                return FaceInferenceResult.PhotoFeatureReady(embedding)
+            }
             val priorTime = previousTimestampMs
             val priorBox = previousBox
             val continuous = priorTime != null && priorBox != null && timestampMs > priorTime &&
@@ -93,7 +107,7 @@ internal class FaceInferencePipeline private constructor(
             reset()
             throw exception
         } finally {
-            record?.invoke(ModelTimings(miniFasNs = miniFasNs, edgeFaceNs = edgeFaceNs))
+            record?.invoke(ModelTimings(miniFasNs = miniFasNs, edgeFaceNs = edgeFaceNs, purpose = frame.purpose))
         }
     }
 
