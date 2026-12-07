@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+.idea/
+.vscode/
+*.iml
+**/build/
+local.properties
+app/src/main/assets/models/*.onnx
+*.jks
+*.keystore
+test-results/
+.local-android/
+.local-gradle/
+__pycache__/

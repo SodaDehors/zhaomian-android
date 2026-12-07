@@ -1,0 +1,56 @@
+{
+  "schema": "zhaomian-paired-experiment-v1",
+  "experiment_id": null,
+  "recorded_at": null,
+  "operator_notes": null,
+  "device": {
+    "serial": null,
+    "model": null,
+    "sdk": 35,
+    "kind": "emulator",
+    "abi": null,
+    "build_fingerprint": null
+  },
+  "common": {
+    "app_version": "0.1.0",
+    "apk_sha256": null,
+    "onnx_runtime": "1.22.0",
+    "execution_provider": "CPU-default",
+    "model_sha256": {
+      "det_500m.onnx": "5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a",
+      "minifasnet_v2.onnx": "d7b3cd9ba8a7ceb13baa8c4720902e27ca3112eff52f926c08804af6b6eecc7b",
+      "edgeface_xxs.onnx": "dc674de4cbc77fa0bf9a82d5149558ab8581d82a2cd3bb60f28fd1a5d3ff8a2f"
+    },
+    "camera_source": null,
+    "camera_resolution": null,
+    "input_id": null,
+    "workload": "no-face",
+    "host_load": null,
+    "thermal_conditions": null,
+    "joint": true,
+    "detector_input": [640, 640],
+    "ort_intra_threads": 2,
+    "backpressure": "KEEP_ONLY_LATEST",
+    "max_in_flight": 1,
+    "liveness_policy": {
+      "threshold": 0.9,
+      "consecutive_frames": 3,
+      "max_gap_ms": 1500,
+      "iou": 0.5
+    }
+  },
+  "protocol": {
+    "warmup_s": 15,
+    "measurement_s": 30,
+    "minimum_displayed_frames": 30,
+    "paired_rounds": 3
+  },
+  "runs": [
+    {"pair": 1, "mode": "LOCAL", "csv": "pair1-local.csv", "csv_sha256": null, "session": null},
+    {"pair": 1, "mode": "REMOTE", "csv": "pair1-remote.csv", "csv_sha256": null, "session": null},
+    {"pair": 2, "mode": "REMOTE", "csv": "pair2-remote.csv", "csv_sha256": null, "session": null},
+    {"pair": 2, "mode": "LOCAL", "csv": "pair2-local.csv", "csv_sha256": null, "session": null},
+    {"pair": 3, "mode": "LOCAL", "csv": "pair3-local.csv", "csv_sha256": null, "session": null},
+    {"pair": 3, "mode": "REMOTE", "csv": "pair3-remote.csv", "csv_sha256": null, "session": null}
+  ]
+}
