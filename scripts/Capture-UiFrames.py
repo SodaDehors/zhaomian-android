@@ -85,7 +85,7 @@ def capture(args):
 
     def snapshot(label):
         if not foreground(adb.call("shell", "dumpsys", "activity", "activities")):
-            raise ValueError("Keep the Zhaomian recognition activity in the foreground")
+            raise ValueError("Keep the Jianwei recognition activity in the foreground")
         raw = adb.call("shell", "dumpsys", "gfxinfo", resources.PACKAGE, "framestats")
         (args.output / f"{label}-gfxinfo.txt").write_text(raw, encoding="utf-8")
         report[label] = read_snapshot(raw)

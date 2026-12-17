@@ -15,6 +15,7 @@ import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +76,7 @@ internal fun FrontCameraPreview(
     experimentalPolicy: FaceInferencePolicy? = null,
     onFeature: ((FloatArray) -> String)? = null,
     facing: CameraFacing = CameraFacing.FRONT,
+    onFlip: (() -> Unit)? = null,
     onDetection: (DetectionState) -> Unit,
 ) {
     val context = LocalContext.current
@@ -375,7 +377,10 @@ internal fun FrontCameraPreview(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CameraBadge(facing.label, Color.Black.copy(alpha = 0.42f), Color.White)
+            Box(Modifier.clickable(enabled = onFlip != null, role = androidx.compose.ui.semantics.Role.Button) { onFlip?.invoke() }
+                .padding(vertical = 8.dp)) {
+                CameraBadge(if (onFlip != null) "${facing.label} ⇄" else facing.label, Color.Black.copy(alpha = 0.42f), Color.White)
+            }
             val score = overlay.faces.maxOfOrNull(DetectedFace::score)
             CameraBadge(
                 score?.let { "检测 ${(it * 100).toInt()}%" } ?: "人脸检测",

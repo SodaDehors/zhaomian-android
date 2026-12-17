@@ -55,7 +55,7 @@ private final class InferenceConnection {
 final class RemoteFaceModels: FrameAnalyzing {
     private var channel: InferenceConnection?
     private let threads: Int
-    private let joint: Bool
+    private var joint: Bool
     private var requestID = 0
 
     // Called only on the camera analysis queue, never on the main/UI thread.
@@ -125,6 +125,13 @@ final class RemoteFaceModels: FrameAnalyzing {
         frame.execution = InferenceExecution(processID: reply.processID, requestID: requestID,
             roundTripMs: (ProcessInfo.processInfo.systemUptime - start) * 1000, serviceMs: reply.serviceMs)
         return frame
+    }
+
+    func prepareLiveSession(joint: Bool) throws {
+        requestID += 1
+        _ = try exchange(.init(command: .configure, requestID: requestID, threads: threads, joint: joint,
+                               timestamp: ProcessInfo.processInfo.systemUptime, pixels: nil))
+        self.joint = joint
     }
 
     func close() { channel?.close(); channel = nil }

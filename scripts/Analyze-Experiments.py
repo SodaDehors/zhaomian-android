@@ -1,4 +1,4 @@
-"""Validate Zhaomian exports and summarize fixed-window, paired experiments.
+"""Validate Jianwei exports and summarize fixed-window, paired experiments.
 
 Standard library only. Metadata in a manifest is operator-declared; it is never
 inferred from timing rows. Diagnostic mode cannot produce a comparison verdict.
@@ -295,7 +295,7 @@ def analyze_manifest(path):
 
 
 def markdown(report):
-    lines = ["# 照面实验数据汇总", "", "诊断数据：不用于单／双进程优劣比较。" if report["kind"] == "diagnostic" else
+    lines = ["# 见微实验数据汇总", "", "诊断数据：不用于单／双进程优劣比较。" if report["kind"] == "diagnostic" else
              "固定窗口、交替顺序的配对实验；结果为描述性统计，元数据由操作者声明。", "",
              "| 轮次 | 配置 | 有效/丢弃/错误 | 均值 ms | P50 ms | P95 ms | 分析 FPS | 提交 FPS |",
              "|---|---|---|---|---|---|---|---|"]

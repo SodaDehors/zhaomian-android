@@ -1,71 +1,93 @@
-# 照面
+# 见微 Jianwei · 端侧人脸识别系统
 
-iPhone 个人测试版位于 [ios/](ios/README.md)，包含 Xcode 工程、权重复用和真机验收说明。
+西南大学《操作系统》综合实验 · 邓思礼、李浩
 
-2026-12-07 新增开发检查点：iOS 独立推理进程，以及两端的前后摄像头切换、相册图片识别和一键四组性能对比。使用方法及本轮验证进度见[图片工具与摄像头切换](docs/图片工具与摄像头切换.md)。iOS 新版 Debug／Release 编译通过；新增功能的完整真机验证、Android 新版编译和设备测试尚未完成。下文既有测试数字属于此前基线，不代表本次新增功能已全部通过。
+见微在手机上完成人脸检测、活体判断和身份匹配。Android 是课程实验平台，iOS 客户端用于对比两套系统的进程通信与相机处理方式。两端都使用 ONNX Runtime 1.22.0，模型和模板均在本地运行或存储。
 
-操作系统综合实验的原生 Android 应用。围绕本地人脸检测、活体与身份识别，展示进程隔离、线程调度、信号量限流、CameraX 背压和可追溯的实验记录。
+| 实时识别 | 人员注册 | 系统状态 |
+| :---: | :---: | :---: |
+| ![暂停预览和活体开关](docs/design/scan.png) | ![注册入口与本地模板](docs/design/people.png) | ![推理耗时和进程配置](docs/design/system.png) |
 
-当前为 **2026-12-07 开发检查点**，应用版本 0.1.0，尚未完成最终课程验收。使用 VS Code、Android SDK 和 API 35 模拟器开发，不要求安装 Android Studio。
+iPhone 真机截图，注册信息已遮挡。界面设计见 [Figma 原型](https://www.figma.com/design/S71ybgeBlwUNGSv9eRCWpi?node-id=2-22) 和 [配色与布局参数](docs/design/tokens.json)。
 
-[开发清单](开发清单.md) · [文档导航](docs/README.md) · [本版验证与限制](docs/版本状态-20261207.md) · [Figma 设计](https://www.figma.com/design/S71ybgeBlwUNGSv9eRCWpi?node-id=2-22)
+## 从注册到识别
 
-仓库内设计材料见[设计说明](docs/design/README.md)，包括页面状态、组件参数和配色快照；可编辑原稿保留在上述 Figma 链接中。
+1. 打开「注册」，经本人同意后采集单人正脸，确认保存加密特征。应用会检查重名和相似模板，用户可随时删除模板。
+2. 在「识别」页授权相机，开启「活体与身份匹配」。系统自动判断人数，仅在单人场景继续匹配。相册图片可单独分析，不能用于证明现场活体。
+3. 在「系统」页选择单进程或双进程、1 或 2 个模型算子线程。重新采集后查看阶段耗时、帧率和 IPC 往返时间，或导出 CSV。
 
-## 已实现
+「一键性能对比」使用同一张图片，组合两种进程模式与两种线程数。每组预热 2 次、计时 10 次。静态图片的处理速度与相机实时帧率分开统计。
 
-| 模块 | 当前能力 |
+## 一帧图像如何处理
+
+```mermaid
+flowchart LR
+    A[相机回调] --> B[SCRFD 检测与五点定位]
+    B -->|单人| C[MiniFASNetV2 活体判断]
+    B -->|无人或多人| F[更新界面]
+    C -->|连续三帧通过| D[人脸对齐与 EdgeFace 特征提取]
+    C -->|未通过| F
+    D --> E[本地余弦匹配]
+    E --> F
+```
+
+检测输入边长在 Android 上默认为 640，在 iOS 上为 320。活体模型输入为 80 × 80，特征模型输入为 112 × 112，输出 512 维向量。活体阈值 0.90 和身份余弦阈值 0.55 用于教学实验，尚未通过大规模样本校准。
+
+| 机制 | [Android](app/src/main/java/com/zhaomian/oslab) | [iOS](ios/Zhaomian) |
+| --- | --- | --- |
+| 界面与采集 | Kotlin、Compose、CameraX | Swift、SwiftUI、AVFoundation |
+| 双进程分工 | 主进程检测人脸，`:inference` 服务执行活体判断与特征提取 | 独立扩展执行三个模型，主应用负责相机、匹配与界面 |
+| 进程通信 | [Binder / AIDL](app/src/main/aidl/com/zhaomian/oslab) | [ExtensionFoundation / XPC](ios/ZhaomianInference) |
+| 任务调度 | 分析与远程推理分别使用单线程执行器，进程内以 Semaphore 限制在途请求 | 后台串行队列分析视频帧，XPC 请求设有超时处理 |
+| 相机背压 | 保留最新帧，或使用深度为 2 的阻塞队列 | 丢弃过期帧 |
+| 模板保护 | Android Keystore 与 AES-GCM | Keychain 与 AES-GCM |
+
+Android 的[远程调用](app/src/main/java/com/zhaomian/oslab/RemoteInferenceClient.kt)记录请求编号与超时，系统页可模拟服务终止并观察重连。[帧计时](app/src/main/java/com/zhaomian/oslab/FrameMeasurements.kt)记录从相机回调到界面状态提交的耗时，屏幕绘制时间另计。资源采集与设备检查工具位于 [scripts](scripts)。
+
+## 准备模型
+
+仓库不包含模型权重。按下表获取文件，遵守各来源的使用与分发许可。创建 `app/src/main/assets/models/` 并将三个文件放入其中。iOS 构建会优先读取 `ios/Models/`，缺少时复用 Android 目录中的对应文件。
+
+| 文件 | 大小 bytes | 来源 |
+|---|---:|---|
+| `det_500m.onnx` | 2524817 | [InsightFace v0.7](https://github.com/deepinsight/insightface/releases/tag/v0.7) 的 `buffalo_sc.zip` |
+| `edgeface_xxs.onnx` | 5133128 | [yakhyo/edgeface-onnx weights](https://github.com/yakhyo/edgeface-onnx/releases/tag/weights)，上游 [Idiap EdgeFace-XXS](https://huggingface.co/Idiap/EdgeFace-XXS) |
+| `minifasnet_v2.onnx` | 1744116 | [garciafido ONNX 模型](https://huggingface.co/garciafido/minifasnet-v2-anti-spoofing-onnx)，上游 [Silent-Face-Anti-Spoofing](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing) |
+
+<details>
+<summary>模型文件 SHA-256 校验值</summary>
+
+| 文件 | SHA-256 |
 |---|---|
-| 识别与注册 | CameraX 前摄、SCRFD 框与五点、MiniFASNet 多帧门控、EdgeFace 512 维特征、本地匹配与未知身份反馈 |
-| 本地模板 | 授权后注册、命名、重复提示、删除；Android Keystore AES-GCM 加密，不保存原始摄像头帧 |
-| 进程与线程 | 本地后台串行执行／独立 `:inference` AIDL 服务；独立 PID、请求编号、超时、重连及迟到回调隔离 |
-| 流量控制 | 单请求 Semaphore；1／2 个算子内线程；最新帧／阻塞生产者队列深度 2 |
-| 测量与归档 | 单帧时序、分析 FPS、均值／P50／P95、CSV、最近六份归档、重启回读及配置比较保护 |
-| 实验工具 | Perfetto 标记与对账、CPU 时间差分、PSS／RSS 快照、固定输入线程对照、CSV 校验与汇总 |
+| `det_500m.onnx` | `5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a` |
+| `edgeface_xxs.onnx` | `dc674de4cbc77fa0bf9a82d5149558ab8581d82a2cd3bb60f28fd1a5d3ff8a2f` |
+| `minifasnet_v2.onnx` | `d7b3cd9ba8a7ceb13baa8c4720902e27ca3112eff52f926c08804af6b6eecc7b` |
 
-最新设备检查 **23/23**、桌面测试 **37/37** 通过。模拟器通过识别页完成一轮无人脸采集，**483 行、21 列** CSV 与归档核对一致，原有四份归档保留。固定输入线程对照包含 **360 次**计时及输出一致性检查。模拟器已分别验证[窗口渲染与卡顿](docs/UI绘制与卡顿采集.md)及[分析回调到叠层实际呈现](docs/Perfetto追踪验证.md#识别叠层呈现复核)。
+</details>
 
-尚未完成参考实现数值对照、识别／活体准确率及阈值校准、完整受控线程／背压对照、采集至屏幕实际呈现的时序、物理 Android 设备和最终视觉验收。无人脸摄像头测试不执行完整活体／特征计算；模型层合成张量对照不能替代真实识别性能。
+## 构建与安装
 
-## 技术环境
+### Android · API 26 及以上
 
-Kotlin 2.2.20、Compose、CameraX 1.5.1、ONNX Runtime Android 1.22.0、Service/AIDL、ExecutorService、Semaphore、Perfetto。
+使用 JDK 17、Android SDK 36、Build Tools 36.0.0 和仓库自带的 Gradle 8.13。设置 `ANDROID_HOME` 或在根目录的 `local.properties` 中指定 `sdk.dir`。将 SDK 的 `platform-tools` 加入 PATH，连接开启 USB 调试的手机。
 
-构建使用 JDK 17、Gradle Wrapper 8.13、AGP 8.11.1、compile/target SDK 36、Build Tools 36.0.0，最低 API 26。依赖以 [app/build.gradle.kts](app/build.gradle.kts) 为准。
+在项目根目录执行以下命令。Windows PowerShell 下将 `./gradlew` 换为 `./gradlew.bat`。
 
-## 在 VS Code 构建
-
-1. 配置 JDK 17 与 Android SDK，在终端设置 `JAVA_HOME`，将 SDK 的 platform-tools 加入 PATH。
-2. 在根目录创建不提交的 `local.properties`，例如 `sdk.dir=D:/DevTools/AndroidSDK`，替换为本机目录。
-3. 按[模型规范](docs/模型来源与输入规范.md)取得三份模型、核对 SHA-256，放入 `app/src/main/assets/models/`。仓库不分发权重；缺少模型时应用不能完成推理。
-4. 构建与安装：
-
-```powershell
-.\gradlew.bat assembleDebug
-adb devices -l
-adb -s emulator-5554 install -r .\app\build\outputs\apk\debug\app-debug.apk
+```sh
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-首次构建需获取 Gradle／Maven 依赖；缓存完整后可添加 `--offline`。覆盖安装需与现有应用签名一致，不应通过卸载来保留既有模板／归档。APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+### iOS · iOS 17 及以上，双进程需 iOS 26 及以上
 
-没有安卓手机时参照[模拟器开发](docs/模拟器开发.md)。脚本默认路径针对原开发机，换电脑需按参数及环境变量配置。
+在安装了 Xcode 26 或更新版本及 CocoaPods 的 Mac 上执行以下命令。
 
-## 验证与实验
-
-```powershell
-# Python 标准库测试，不需要 Android 设备
-python -W error::ResourceWarning -m unittest discover -s scripts/tests -v
-
-# 构建、安装应用与测试 APK，执行设备检查
-.\scripts\Test-Models.ps1 -Serial emulator-5554
+```sh
+cd ios
+pod install
+open Zhaomian.xcworkspace
 ```
 
-设备检查见[模型设备检查](docs/模型设备检查.md)，其他命令和指标口径见[文档导航](docs/README.md)。从新会话开启联合推理，应用单独保留 15 秒预热、30 秒测量和用于确认覆盖的边界帧。切换配置后重新采集。
+在 Xcode 中为 `Zhaomian` 和 `ZhaomianInference` 选择同一签名团队，选中 iPhone 后运行。如更改 Bundle Identifier，需同步更新主应用与扩展的标识、两端 XPC 校验代码和扩展的 `Info.plist`。
 
-新版 CSV 为 21 列，增加三个模型计时。旧 16／18 列 CSV 和 schema=1／2 归档仍可读取，未知配置不补默认值。新保存使用 schema=3。采集与比较步骤见[真机采集与对照](docs/真机采集与对照.md)。
-
-## 仓库范围
-
-提交源代码、构建包装器、测试、实验模板与文档。不提交权重、APK、签名材料、本地配置、SDK／AVD／Gradle 缓存、注册数据、原始测试输出或 Trace。`test-results/` 只保留在开发机；文档记录验证结果和复现入口，不把克隆仓库当作已重新验收。
-
-模型来源、许可提示、输入输出及哈希统一维护在[模型规范](docs/模型来源与输入规范.md)。本项目用于课程实验，不用于真实门禁或身份认证决策。
+若无法下载 ONNX Runtime，可在 `ios/` 下用 `python3 prepare-local-runtime.py` 准备本地依赖，再执行 `ZHAOMIAN_ORT_LOCAL_ROOT=.build pod install --no-repo-update`。

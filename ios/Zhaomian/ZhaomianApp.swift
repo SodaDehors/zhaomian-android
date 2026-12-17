@@ -49,8 +49,8 @@ private enum Theme {
 
     static let tint = color("primary", 0x4335A6)
     static let soft = color("secondaryContainer", 0xEEEAFF)
-    static let background = color("background", 0xF1F3FA)
-    static let surface = color("surface", 0xFAFBFF)
+    static let background = color("background", 0xFAFBFF)
+    static let surface = color("surface", 0xFFFFFF)
     static let text = color("onSurface", 0x151A2D)
     static let detail = color("onSurfaceVariant", 0x515C76)
     static let border = color("line", 0xE2E6F2)
@@ -91,6 +91,7 @@ private struct ZhaomianView: View {
     @State private var consent = false
     @State private var showConsent = false
     @State private var templates: [FaceTemplate] = []
+    @State private var templatesLoading = true
     @State private var storageError = false
     @State private var pendingDelete: FaceTemplate?
     @State private var enrollmentError: String?
@@ -143,16 +144,32 @@ private struct ZhaomianView: View {
         .tint(Theme.tint)
         .onChange(of: phase, initial: true) { _, next in
             if next == .active { camera.refreshPermission() }
+            else { camera.stop() }
         }
         .onChange(of: capture, initial: true) { _, request in
             if let request { camera.start(joint: request.joint, threads: request.threads,
                                          enrolling: request.enrolling, mode: request.mode, facing: request.facing) }
-            else { camera.stop() }
+            else { camera.stop(keepWarm: phase == .active && imageTool == nil) }
         }
         .onChange(of: destination, initial: true) { _, next in
             if next != .scan { joint = false }
             if next != .people { enrollmentName = nil }
-            if next == .people { reloadTemplates() }
+            if next == .people { templatesLoading = true }
+        }
+        .task(id: destination) {
+            guard destination == .people else { return }
+            do {
+                let loaded = try await Task.detached { try TemplateStore().load() }.value
+                try Task.checkCancellation()
+                templates = loaded
+                storageError = false
+                templatesLoading = false
+            } catch is CancellationError { }
+            catch {
+                guard !Task.isCancelled else { return }
+                storageError = true
+                templatesLoading = false
+            }
         }
         .sheet(isPresented: $showConsent) { consentSheet }
         .sheet(isPresented: $showExperiments) {
@@ -213,38 +230,38 @@ private struct ZhaomianView: View {
     }
 
     @ViewBuilder private var scanPage: some View {
-        HStack {
-            TextAction("相册图片识别") { imageTool = .recognition }
-            Spacer()
-            TextAction("一键性能对比") { imageTool = .benchmark }
-        }
         preview(paused: paused)
-        Card {
+        Card(spacing: 8) {
             HStack {
-                Text("当前识别结果").font(.system(size: 16, weight: .medium))
+                Text("当前识别结果").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 resultBadge
             }
             Text(scanDetail).font(.system(size: 12)).foregroundStyle(Theme.detail)
+            if joint, !paused, let result = camera.frame?.detail {
+                Text(result).font(.system(size: 13)).foregroundStyle(Theme.text)
+            }
         }
         retryButton
-        if joint, !paused, let result = camera.frame?.detail {
-            Information("实验推理结果", result)
-        }
-        Card(fill: Theme.soft, outline: false) {
-            Text("联合推理实验").font(.system(size: 14, weight: .medium))
-            Text("实验阈值：活体 0.90、连续 3 帧，身份余弦 0.55；尚未校准。仅匹配已授权的本地模板，不保存相机图像。")
-                .font(.system(size: 12)).foregroundStyle(Theme.detail)
-            TextAction(joint ? "关闭实验推理" : "开启实验推理") { joint.toggle() }
-        }
-        HStack {
-            Text("演示场景").font(.system(size: 16, weight: .medium))
-            Spacer()
-            TextAction(paused ? "恢复识别" : "暂停识别") { paused.toggle() }
+        HStack(spacing: 8) {
+            UtilityAction("相册图片") { imageTool = .recognition }
+            UtilityAction(paused ? "恢复识别" : "暂停识别") { paused.toggle() }
                 .disabled(camera.permission != .authorized)
         }
-        Text("实验匹配不代表身份认证结论；场景回放待接入。")
-            .font(.system(size: 12)).foregroundStyle(Theme.detail)
+        Card(fill: Theme.soft, outline: false, padding: 14, spacing: 8) {
+            Toggle(isOn: $joint) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("活体与身份匹配").font(.system(size: 14, weight: .semibold))
+                    Text(joint ? "检测 → 活体门控 → 本地匹配" : "开启后匹配已授权的本地模板")
+                        .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                }
+            }
+            DisclosureGroup("实验阈值与使用说明") {
+                Text("活体 0.90、连续 3 帧，身份余弦 0.55；尚未校准。只匹配本地授权模板，不保存相机图像。实验匹配不代表身份认证结论。")
+                    .font(.system(size: 12)).foregroundStyle(Theme.detail).padding(.top, 6)
+            }
+            .font(.system(size: 12, weight: .medium))
+        }
     }
 
     private var scanDetail: String {
@@ -275,8 +292,12 @@ private struct ZhaomianView: View {
                 Badge("需处理", fill: Color(rgb: 0xFCE8EE), ink: Color(rgb: 0x9C3347))
             case .analyzing where camera.frame?.faces.count == 1:
                 Badge(joint ? "实验推理中" : "仅人脸检测", fill: Color(rgb: 0xE9EEF8), ink: Theme.detail)
+            case .analyzing where camera.frame?.faces.isEmpty == true:
+                Badge("无人脸", fill: Color(rgb: 0xE9EEF8), ink: Theme.detail)
+            case .analyzing where (camera.frame?.faces.count ?? 0) > 1:
+                Badge("多人入镜", fill: Color(rgb: 0xFFF2DC), ink: Color(rgb: 0x805B16))
             default:
-                Badge("检测中", fill: Color(rgb: 0xDDF7EC), ink: Color(rgb: 0x155D4C))
+                Badge("准备中")
             }
         }
     }
@@ -353,15 +374,17 @@ private struct ZhaomianView: View {
                     consent = false
                     showConsent = true
                 }
-                .disabled(storageError)
+                .disabled(storageError || templatesLoading)
             }
             HStack {
                 Text("本地模板").font(.system(size: 16, weight: .medium))
                 Spacer()
-                Text(storageError ? "读取失败" : "\(templates.count) 人")
+                Text(templatesLoading ? "读取中…" : storageError ? "读取失败" : "\(templates.count) 人")
                     .font(.system(size: 12)).foregroundStyle(Theme.detail)
             }
-            if storageError {
+            if templatesLoading {
+                ProgressView("正在读取本地模板…").frame(maxWidth: .infinity)
+            } else if storageError {
                 Information("本地模板暂时无法读取", "加密数据已保留。重新打开本页可再次读取。")
             } else if templates.isEmpty {
                 Card(padding: 16) {
@@ -376,13 +399,18 @@ private struct ZhaomianView: View {
             } else {
                 ForEach(templates) { template in
                     Card {
-                        HStack {
+                        HStack(spacing: 12) {
+                            Text(String(template.name.prefix(1))).font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(Theme.tint).frame(width: 40, height: 40)
+                                .background(Theme.soft, in: RoundedRectangle(cornerRadius: 12))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(template.name).font(.system(size: 14, weight: .medium))
                                 Text("模型 \(template.model)").font(.system(size: 12)).foregroundStyle(Theme.detail)
                             }
                             Spacer()
-                            TextAction("删除") { pendingDelete = template }
+                            Button("删除", role: .destructive) { pendingDelete = template }
+                                .font(.system(size: 13, weight: .medium))
+                                .buttonStyle(.bordered).tint(Color(rgb: 0x9C3347))
                         }
                     }
                 }
@@ -425,10 +453,6 @@ private struct ZhaomianView: View {
         .background(Theme.background.ignoresSafeArea())
     }
 
-    private func reloadTemplates() {
-        do { templates = try TemplateStore().load(); storageError = false }
-        catch { storageError = true }
-    }
 }
 
 private struct CameraPanel: View {
@@ -494,10 +518,12 @@ private final class CameraPreviewView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let connection = preview.connection else { return }
-        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        if connection.videoRotationAngle != 90, connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
+        }
         if connection.isVideoMirroringSupported {
-            connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = mirrored
+            if connection.automaticallyAdjustsVideoMirroring { connection.automaticallyAdjustsVideoMirroring = false }
+            if connection.isVideoMirrored != mirrored { connection.isVideoMirrored = mirrored }
         }
     }
 }
@@ -531,7 +557,14 @@ private struct DestinationIcon: View {
             }
             switch destination {
             case .scan:
-                context.stroke(Path(rect(3, 4, 18, 16)), with: .color(Theme.tint), lineWidth: 1.6 * unit)
+                var corners = Path()
+                for (x, y) in [(CGFloat(3), CGFloat(3)), (21, 3), (3, 21), (21, 21)] {
+                    corners.move(to: CGPoint(x: x * unit, y: y * unit))
+                    corners.addLine(to: CGPoint(x: (x + (x < 12 ? 5 : -5)) * unit, y: y * unit))
+                    corners.move(to: CGPoint(x: x * unit, y: y * unit))
+                    corners.addLine(to: CGPoint(x: x * unit, y: (y + (y < 12 ? 5 : -5)) * unit))
+                }
+                context.stroke(corners, with: .color(Theme.tint), lineWidth: 1.8 * unit)
                 context.fill(Path(ellipseIn: rect(9, 9, 6, 6)), with: .color(Theme.tint))
             case .people:
                 context.fill(Path(ellipseIn: rect(8.5, 3.5, 7, 7)), with: .color(Theme.tint))
@@ -555,8 +588,8 @@ private struct Card<Content: View>: View {
     let spacing: CGFloat
     let content: Content
 
-    init(fill: Color = .white, radius: CGFloat = 16, outline: Bool = true, padding: CGFloat = 13,
-         spacing: CGFloat = 5, @ViewBuilder content: () -> Content) {
+    init(fill: Color = .white, radius: CGFloat = 16, outline: Bool = true, padding: CGFloat = 14,
+         spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
         self.fill = fill
         self.radius = radius
         self.outline = outline
@@ -643,97 +676,163 @@ private struct SystemPage: View {
     @State private var modelStatus: [ModelFile: String] = [:]
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 3) {
+        VStack(spacing: 10) {
+            Picker("下次采集的进程模式", selection: $mode) {
                 ForEach(InferenceMode.allCases) { choice in
-                    Option(choice.rawValue, selected: mode == choice) { mode = choice }
-                        .disabled(choice == .dual && !InferenceMode.supportsDual)
+                    Text(choice.rawValue).tag(choice).disabled(choice == .dual && !InferenceMode.supportsDual)
                 }
             }
-            .padding(4)
-            .background(Theme.border, in: RoundedRectangle(cornerRadius: 12))
-            Text("设置在返回识别后生效。以下数据来自最近一次采集。")
+            .pickerStyle(.segmented)
+            Text(metrics.sessionID == nil ? "返回识别页后开始采集；尚无测量数据。"
+                 : "最近采集 · \(metrics.mode.rawValue) · \(metrics.threads.map { "\($0) 线程" } ?? "未记录配置")")
                 .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: 6) {
+                metric("分析帧率", milliseconds(metrics.fps, suffix: ""), "FPS · 分析吞吐量")
+                metric("响应 P95", milliseconds(metrics.p95(metrics.frames.map(\.latency)), suffix: ""), "ms · 回调到提交")
+                metric("IPC 往返", milliseconds(metrics.frames.last?.execution?.roundTripMs, suffix: ""), "ms · 含服务处理")
+            }
             Card {
+                DisclosureGroup("怎么看这些数据") {
+                    Text("分析帧率越高，单位时间处理的图像越多；响应 P95 表示 95% 的有效提交样本不超过该耗时，越低越及时。两者都不是屏幕预览帧率。IPC 往返包含推理，不能再次加到总耗时中。")
+                        .font(.system(size: 12)).foregroundStyle(Theme.detail).padding(.top, 6)
+                }
+                .font(.system(size: 14, weight: .medium))
+            }
+            Card(spacing: 10) {
                 HStack {
-                    Text("实验配置").font(.system(size: 16, weight: .medium))
+                    Text("推理耗时").font(.system(size: 16, weight: .semibold))
                     Spacer()
-                    Text("下次采集生效").font(.system(size: 12)).foregroundStyle(Theme.detail)
+                    Text("最近有效帧 · 非均值").font(.system(size: 11)).foregroundStyle(Theme.detail)
                 }
-                HStack(spacing: 6) {
-                    ForEach([1, 2], id: \.self) { count in
-                        Option("\(count) 线程", selected: threads == count) { threads = count }
-                    }
+                let times = metrics.frames.last?.models ?? [nil, nil, nil]
+                let largest = max(times.compactMap { $0 }.max() ?? 1, 0.001)
+                ForEach(ModelFile.allCases.indices, id: \.self) { index in
+                    StageTiming(ModelFile.allCases[index].rawValue, value: times[index], largest: largest)
                 }
-                DetailRow("相机背压", "仅保留最新帧")
-                DetailRow("检测输入", "320 × 320 · 两种进程模式一致")
-                DetailRow("下次推理模式", mode == .dual ? "独立推理进程 · XPC" : "主应用进程")
-                if !InferenceMode.supportsDual {
-                    Text("双进程需要 iOS 26 或更新系统。")
-                        .font(.system(size: 12)).foregroundStyle(Theme.detail)
-                }
-            }
-            HStack(spacing: 8) {
-                metric("分析 FPS", milliseconds(metrics.fps, suffix: ""))
-                metric("回调 → 提交 P95", milliseconds(metrics.p95(metrics.frames.map(\.latency))))
-                metric("IPC 往返（含推理）", milliseconds(metrics.frames.last?.execution?.roundTripMs))
             }
             Card {
-                Text("系统详情").font(.system(size: 16, weight: .medium))
-                DetailRow("主进程 PID", String(ProcessInfo.processInfo.processIdentifier))
-                DetailRow("上次采集模式", metrics.sessionID == nil ? "尚无数据" : metrics.mode.rawValue)
-                DetailRow("推理进程 PID", metrics.frames.last?.execution.map { String($0.processID) } ?? "—")
+                Text("进程与线程").font(.system(size: 16, weight: .semibold))
+                DetailRow("主进程", "PID \(ProcessInfo.processInfo.processIdentifier)")
+                DetailRow("推理进程", metrics.frames.last?.execution.map { "PID \($0.processID)" } ?? "—")
+                DetailRow("分析队列", "zhaomian.camera.analysis")
                 DetailRow("IPC 已完成请求", metrics.mode == .dual
-                          ? metrics.frames.last?.execution.map { String($0.requestID) } ?? "0" : "—")
-                DetailRow("相机工作队列", "zhaomian.camera.analysis")
-                DetailRow("样本", "\(metrics.frames.count) 帧")
-                DetailRow("相机报告丢帧", metrics.frames.isEmpty ? "—" : String(metrics.dropped))
-                DetailRow("会话配置", metrics.threads.map { "\($0) 线程 · 仅保留最新帧" } ?? "尚无数据")
+                          ? metrics.frames.last?.execution.map { String($0.requestID) } ?? "—" : "—")
             }
             Card {
-                Text("单帧时序").font(.system(size: 16, weight: .medium))
-                if let frame = metrics.frames.last {
-                    DetailRow("最新帧", "#\(frame.id)")
-                    DetailRow("相机回调（单调秒）", String(format: "%.6f", frame.callback))
-                    DetailRow("UI 状态提交（单调秒）", String(format: "%.6f", frame.submitted))
-                    DetailRow("回调到状态提交", milliseconds(frame.latency))
-                    ForEach(ModelFile.allCases.indices, id: \.self) { index in
-                        DetailRow(ModelFile.allCases[index].rawValue, milliseconds(frame.models[index]))
+                DisclosureGroup("实验配置 · 下次采集生效") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker("ONNX 算子内线程", selection: $threads) {
+                            Text("1 线程").tag(1)
+                            Text("2 线程").tag(2)
+                        }.pickerStyle(.segmented)
+                        DetailRow("相机背压", "仅保留最新帧")
+                        DetailRow("检测输入", "320 × 320")
+                        Text("1 / 2 线程指模型算子的并行度，不是应用的总线程数。设置在重新采集后生效，已有记录保持原配置。")
+                            .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                        if !InferenceMode.supportsDual {
+                            Text("双进程需要 iOS 26 或更新系统。")
+                                .font(.system(size: 12)).foregroundStyle(Theme.detail)
+                        }
+                    }.padding(.top, 8)
+                }
+                .font(.system(size: 14, weight: .medium))
+            }
+            Card {
+                Text("摄像头 I/O").font(.system(size: 16, weight: .semibold))
+                Text("采集回调 → 图像分析 → 推理 → UI 提交")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.tint)
+                Text("相机丢弃过期帧；模型在后台串行队列或独立扩展进程执行。")
+                    .font(.system(size: 12)).foregroundStyle(Theme.detail)
+            }
+            Card {
+                DisclosureGroup("单帧时序与模型文件") {
+                    VStack(spacing: 8) {
+                        if let frame = metrics.frames.last {
+                            DetailRow("最新帧", "#\(frame.id)")
+                            DetailRow("相机回调（单调秒）", String(format: "%.6f", frame.callback))
+                            DetailRow("UI 提交（单调秒）", String(format: "%.6f", frame.submitted))
+                            DetailRow("回调到提交", milliseconds(frame.latency))
+                        }
+                        DetailRow("会话样本", "\(metrics.frames.count) 帧")
+                        DetailRow("相机报告丢帧", metrics.frames.isEmpty ? "—" : String(metrics.dropped))
+                        ForEach(ModelFile.allCases) { model in
+                            DetailRow(model.filename, modelStatus[model] ?? "检查中")
+                        }
+                    }.padding(.top, 8)
+                }
+                .font(.system(size: 14, weight: .medium))
+            }
+            UtilityAction("一键性能对比", action: showBenchmark)
+            Button(action: showExperiments) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("实验对照").font(.system(size: 14, weight: .semibold))
+                        Text("进程 · 线程 · 背压 · 模型").font(.system(size: 12)).foregroundStyle(Theme.detail)
                     }
-                } else {
-                    Text("尚无数据").font(.system(size: 12)).foregroundStyle(Theme.detail)
+                    Spacer()
+                    Text("›").font(.system(size: 24))
                 }
-            }
-            Card {
-                Text("模型文件").font(.system(size: 16, weight: .medium))
-                ForEach(ModelFile.allCases) { model in
-                    DetailRow(model.filename, modelStatus[model] ?? "检查中")
-                }
-            }
-            PrimaryAction("一键性能对比", action: showBenchmark)
-            PrimaryAction("查看实验对照", action: showExperiments)
+                .foregroundStyle(Theme.tint).padding(14).frame(maxWidth: .infinity)
+                .background(Theme.soft, in: RoundedRectangle(cornerRadius: 14))
+            }.buttonStyle(.plain)
         }
         .task {
             modelStatus = await Task.detached {
                 Dictionary(uniqueKeysWithValues: ModelFile.allCases.map { model in
-                    do {
-                        _ = try model.verifiedURL()
-                        return (model, "哈希已核对")
-                    } catch ModelError.missing(_) {
-                        return (model, "未打包")
-                    } catch {
-                        return (model, "文件校验失败")
-                    }
+                    do { _ = try model.verifiedURL(); return (model, "哈希已核对") }
+                    catch ModelError.missing(_) { return (model, "未打包") }
+                    catch { return (model, "文件校验失败") }
                 })
             }.value
         }
     }
 
-    private func metric(_ label: String, _ value: String) -> some View {
-        Card(padding: 9) {
-            Text(label).font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(2)
-            Text(value).font(.system(size: 16, weight: .semibold)).minimumScaleFactor(0.7).lineLimit(1)
+    private func metric(_ label: String, _ value: String, _ unit: String) -> some View {
+        Card(radius: 14, padding: 10, spacing: 4) {
+            Text(label).font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(1)
+            Text(value).font(.system(size: 21, weight: .medium, design: .monospaced))
+                .foregroundStyle(Theme.tint).minimumScaleFactor(0.65).lineLimit(1)
+            Text(unit).font(.system(size: 10)).foregroundStyle(Theme.detail).lineLimit(2)
         }
+    }
+}
+
+private struct StageTiming: View {
+    let label: String
+    let value: Double?
+    let largest: Double
+    init(_ label: String, value: Double?, largest: Double) {
+        self.label = label; self.value = value; self.largest = largest
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.detail).frame(width: 66, alignment: .leading)
+            GeometryReader { geometry in
+                Capsule().fill(Theme.soft)
+                if let value, value > 0 {
+                    Capsule().fill(Theme.tint.opacity(0.7))
+                        .frame(width: geometry.size.width * min(value / largest, 1))
+                }
+            }.frame(height: 5)
+            Text(value.map { $0 > 0 ? milliseconds($0) : "未执行" } ?? "—")
+                .font(.system(size: 11)).foregroundStyle(Theme.tint)
+                .frame(width: 66, alignment: .trailing)
+        }
+    }
+}
+
+private struct UtilityAction: View {
+    let title: String
+    let action: () -> Void
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 14, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.white, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.border))
+        }.buttonStyle(.plain)
     }
 }
 

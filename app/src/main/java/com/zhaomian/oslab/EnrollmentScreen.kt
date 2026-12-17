@@ -78,11 +78,11 @@ internal fun EnrollmentScreen(name: String, onCancel: () -> Unit, onSaved: (Stri
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (candidate == null && !saving && hasPermission) {
-            TextButton(onClick = { facing = facing.reversed() }) { Text("切换前后摄像头 · ${facing.label}") }
             FrontCameraPreview(
                 modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(24.dp)),
                 experimentalPolicy = policy,
                 facing = facing,
+                onFlip = { facing = facing.reversed() },
                 onFeature = { embedding ->
                     if (captureArmed.compareAndSet(true, false)) {
                         val copy = embedding.copyOf()

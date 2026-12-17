@@ -3,6 +3,7 @@ package com.zhaomian.oslab
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -28,11 +29,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
@@ -63,6 +66,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,8 +89,8 @@ private val ZhaomianColors = lightColorScheme(
     onPrimary = Color.White,
     secondaryContainer = Color(0xFFEEEAFF),
     onSecondaryContainer = Color(0xFF4335A6),
-    background = Color(0xFFF1F3FA),
-    surface = Color(0xFFFAFBFF),
+    background = Color(0xFFFAFBFF),
+    surface = Color.White,
     onSurface = Color(0xFF151A2D),
     onSurfaceVariant = Color(0xFF515C76),
 )
@@ -135,7 +139,7 @@ private fun ZhaomianApp(initialJointInference: Boolean) {
                             .height(52.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (selected) SoftColor else Color.Transparent)
-                            .clickable { destination = item },
+                            .selectable(selected = selected, role = Role.Tab) { destination = item },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                     ) {
@@ -218,12 +222,6 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { facing = facing.reversed(); detectionState = DetectionState.Waiting }) {
-            Text("切换前后摄像头")
-        }
-        TextButton(onClick = { imageTool = ImageTool.RECOGNITION }) { Text("相册图片识别") }
-    }
     if (imageTool != null) {
         ImageToolsDialog(requireNotNull(imageTool)) { imageTool = null }
     }
@@ -240,6 +238,7 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
                 FrontCameraPreview(
                 Modifier.fillMaxSize(), experimentalPolicy,
                 facing = facing,
+                onFlip = { facing = facing.reversed(); detectionState = DetectionState.Waiting },
                 onFeature = { embedding ->
                     try {
                         val stored = FaceTemplateStore(context).list()
@@ -312,35 +311,32 @@ private fun ScanScreen(paused: Boolean, initialJointInference: Boolean, togglePa
     if (experimentalInference && hasPermission && !paused && inferenceDetail != null) {
         InformationCard("实验推理结果", inferenceDetail)
     }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UtilityAction("相册图片", Modifier.weight(1f)) { imageTool = ImageTool.RECOGNITION }
+        UtilityAction(if (paused) "恢复识别" else "暂停识别", Modifier.weight(1f), hasPermission, togglePaused)
+    }
     Surface(color = SoftColor, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("联合推理实验", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "实验阈值：活体 0.90、连续 3 帧，身份余弦 0.55；尚未校准。仅匹配已授权的本地模板，不保存相机图像。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = {
-                detectionState = DetectionState.Waiting
-                experimentalInference = !experimentalInference
-            }) { Text(if (experimentalInference) "关闭实验推理" else "开启实验推理") }
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("活体与身份匹配", style = MaterialTheme.typography.titleSmall)
+                    Text(if (experimentalInference) "检测 → 活体门控 → 本地匹配" else "开启后匹配已授权的本地模板",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = experimentalInference, onCheckedChange = {
+                    detectionState = DetectionState.Waiting
+                    experimentalInference = it
+                })
+            }
+            var showThresholds by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { showThresholds = !showThresholds }) {
+                Text(if (showThresholds) "收起实验阈值 −" else "实验阈值与使用说明 +", style = MaterialTheme.typography.labelMedium)
+            }
+            if (showThresholds) Text(
+                "活体 0.90、连续 3 帧，身份余弦 0.55；尚未校准。只匹配本地授权模板，不保存相机图像。实验匹配不代表身份认证结论。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("演示场景", style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = togglePaused, enabled = hasPermission) {
-            Text(if (paused) "恢复识别" else "暂停识别")
-        }
-    }
-    Text(
-        "实验匹配不代表身份认证结论；场景回放待接入。",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable
@@ -466,7 +462,13 @@ private fun PeopleScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Surface(modifier = Modifier.size(40.dp), color = SoftColor, shape = RoundedCornerShape(12.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(template.displayName.take(1), color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(template.displayName, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "模型 ${template.modelVersion}",
@@ -474,7 +476,9 @@ private fun PeopleScreen() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { templatePendingDeletion = template }) { Text("删除") }
+                        TextButton(onClick = { templatePendingDeletion = template }) {
+                            Text("删除", color = Color(0xFF9C3347))
+                        }
                     }
                 }
             }
@@ -570,138 +574,154 @@ private fun SystemScreen() {
     val context = LocalContext.current
     val runtime by InferenceRuntime.state.collectAsState()
     val measurements by FrameMeasurements.store.state.collectAsState()
-    fun ms(value: Double?): String = value?.let { "%.1f ms".format(it) } ?: "尚无数据"
     var modelAssets by remember { mutableStateOf<List<ModelAssetReport>?>(null) }
-    LaunchedEffect(context) {
-        modelAssets = withContext(Dispatchers.IO) { ModelAssetInventory.inspect(context) }
-    }
+    LaunchedEffect(context) { modelAssets = withContext(Dispatchers.IO) { ModelAssetInventory.inspect(context) } }
     var showExperimentInfo by rememberSaveable { mutableStateOf(false) }
+    val latest = measurements.samples.lastOrNull { it.callbackToUiMs != null }
+    val models = latest?.models
+    val stages = listOf("人脸检测" to models?.scrfdNs, "活体检测" to models?.miniFasNs, "特征提取" to models?.edgeFaceNs)
+    val largest = stages.mapNotNull { it.second }.maxOrNull()?.coerceAtLeast(1L) ?: 1L
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LineColor).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            ModeOption("单进程", selected = runtime.mode == InferenceMode.LOCAL, enabled = true, modifier = Modifier.weight(1f)) { InferenceRuntime.setMode(context, InferenceMode.LOCAL) }
-            ModeOption("双进程", selected = runtime.mode == InferenceMode.REMOTE, enabled = true, modifier = Modifier.weight(1f)) { InferenceRuntime.setMode(context, InferenceMode.REMOTE) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LineColor).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            ModeOption("单进程", runtime.mode == InferenceMode.LOCAL, true, Modifier.weight(1f)) {
+                InferenceRuntime.setMode(context, InferenceMode.LOCAL)
+            }
+            ModeOption("双进程", runtime.mode == InferenceMode.REMOTE, true, Modifier.weight(1f)) {
+                InferenceRuntime.setMode(context, InferenceMode.REMOTE)
+            }
         }
-
-        SystemCard("实验配置", trailing = "下次采集生效") {
+        Text(latest?.let { "最近采集 · ${if (it.mode == "REMOTE") "双进程" else "单进程"} · ${it.config.displayLabel()}" }
+            ?: "返回识别页后开始采集；尚无测量数据。",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MetricCard(Modifier.weight(1f), "分析帧率", measurements.analysisFps?.let { "%.1f".format(java.util.Locale.ROOT, it) } ?: "—", "FPS · 分析吞吐量")
+            MetricCard(Modifier.weight(1f), "响应 P95", formatMs(measurements.p95Ms).removeSuffix(" ms"), "ms · 回调到提交")
+            MetricCard(Modifier.weight(1f), "IPC 往返", formatMs(runtime.roundTripMs).removeSuffix(" ms"), "ms · 含服务处理")
+        }
+        ExpandableSystemCard("怎么看这些数据", "指标说明") {
+            Text("分析帧率越高，单位时间处理的图像越多；响应 P95 表示 95% 的有效提交样本不超过该耗时，越低越及时。两者都不是屏幕预览帧率。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("IPC 往返包含服务处理，不能再次加到总耗时中。没有数据时显示 —；阶段未执行不填 0 ms。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SystemCard("推理耗时", "最近有效帧 · 非均值") {
+            stages.forEach { (label, duration) -> StageTiming(label, duration, largest) }
+        }
+        SystemCard("进程与线程", runtime.connection) {
+            SystemDetailRow("主进程", "PID ${Process.myPid()}")
+            SystemDetailRow("推理进程", runtime.servicePid?.let { "PID $it" } ?: "未连接独立服务")
+            SystemDetailRow("分析线程", runtime.thread)
+        }
+        SystemCard("信号量与背压", "在途上限 1") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Counter(Modifier.weight(1f), "${runtime.permits}/1", "可用许可")
+                Counter(Modifier.weight(1f), runtime.inFlight.toString(), "在途任务")
+                Counter(Modifier.weight(1f), runtime.completed.toString(), "完成请求")
+                Counter(Modifier.weight(1f), runtime.rejected.toString(), "忙碌/失败")
+            }
+            Text("许可用于限制本进程中的推理调用；跨进程通信由 Binder 完成。",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ExpandableSystemCard("实验配置", "下次采集生效") {
+            Text("ONNX 算子内线程", style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 2).forEach { count ->
-                    ModeOption("$count 线程", selected = runtime.config.intraThreads == count,
-                        enabled = true, modifier = Modifier.weight(1f)) {
+                    ModeOption("$count 线程", runtime.config.intraThreads == count, true, Modifier.weight(1f)) {
                         InferenceRuntime.update { it.copy(config = it.config.copy(intraThreads = count)) }
                     }
                 }
             }
+            Text("摄像头背压", style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CameraBackpressure.entries.forEach { policy ->
                     ModeOption(if (policy == CameraBackpressure.KEEP_ONLY_LATEST) "最新帧" else "阻塞队列 2",
-                        selected = runtime.config.backpressure == policy, enabled = true, modifier = Modifier.weight(1f)) {
+                        runtime.config.backpressure == policy, true, Modifier.weight(1f)) {
                         InferenceRuntime.update { it.copy(config = it.config.copy(backpressure = policy)) }
                     }
                 }
             }
-            Text("固定一次采集的三模型线程数与摄像头策略；切换后重新采集。",
+            Text("1 / 2 线程指模型算子的并行度，不是应用的总线程数。重新采集后生效，已有记录保持原配置。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MetricCard(Modifier.weight(1f), "分析 FPS", measurements.analysisFps?.let { "%.1f".format(java.util.Locale.ROOT, it) } ?: "—", "非预览帧率")
-            MetricCard(Modifier.weight(1f), "回调→UI P95", formatMs(measurements.p95Ms).removeSuffix(" ms"), "ms · 有效提交样本")
-            MetricCard(Modifier.weight(1f), "IPC 往返", formatMs(runtime.roundTripMs).removeSuffix(" ms"), "ms · 含服务处理")
+        SystemCard("摄像头 I/O", "阶段链路") {
+            Text("采集回调 → 图像分析 → 推理 → UI 提交",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(if (runtime.mode == InferenceMode.REMOTE)
+                "SCRFD 在主进程；活体与特征模型在 :inference 服务。IPC 传递预处理图像。"
+                else "模型在主进程的后台分析线程执行。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-
-        MeasurementPanel(measurements)
-
-        BenchmarkEntry()
-
-        SystemCard("进程与线程", trailing = runtime.connection) {
-            SystemDetailRow("主进程", "PID ${Process.myPid()}")
-            SystemDetailRow("推理进程", runtime.servicePid?.let { "PID $it" } ?: "未连接独立服务")
-            SystemDetailRow("最近分析线程", runtime.thread)
+        ExpandableSystemCard("运行详情与恢复", "请求 / 模型 / 调试") {
+            SystemDetailRow("下游推理调用", formatMs(runtime.inferenceMs))
+            SystemDetailRow("服务端处理", formatMs(runtime.serverMs))
+            SystemDetailRow("请求编号", runtime.lastRequest.toString())
+            SystemDetailRow("超时请求", runtime.timeouts.toString())
+            SystemDetailRow("分析完成帧", runtime.frameCount.toString())
             if (runtime.mode == InferenceMode.REMOTE) {
                 Row {
                     TextButton(onClick = { InferenceRuntime.remote(context).disconnect() }) { Text("断开") }
                     TextButton(onClick = { val client = InferenceRuntime.remote(context); client.disconnect(); client.connect() }) { Text("重连") }
-                    TextButton(onClick = { InferenceRuntime.remote(context).terminateForDebug() }) { Text("模拟进程终止") }
+                    if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                        TextButton(onClick = { InferenceRuntime.remote(context).terminateForDebug() }) { Text("模拟终止") }
+                    }
                 }
             }
+            modelAssets?.forEach { report ->
+                SystemDetailRow(report.label, when (report.state) {
+                    ModelAssetState.MISSING -> "未包含"
+                    ModelAssetState.VERIFIED_FILE -> "文件校验通过"
+                    ModelAssetState.UNVERIFIED_FILE -> "待核对版本"
+                    ModelAssetState.INVALID_FILE -> "文件校验异常"
+                    ModelAssetState.READ_ERROR -> "读取失败"
+                })
+            } ?: Text("正在检查模型文件…", style = MaterialTheme.typography.bodySmall)
         }
-
-        SystemCard("最近一次耗时", trailing = "诊断样本，非统计结果") {
-            SystemDetailRow("人脸检测", ms(runtime.detectionMs))
-            SystemDetailRow("下游推理调用", ms(runtime.inferenceMs))
-            SystemDetailRow("服务端处理", ms(runtime.serverMs))
-            SystemDetailRow("完成请求", "${runtime.completed}/${runtime.requests}")
-        }
-
-        SystemCard("信号量与背压", trailing = "单帧保留") {
-            SystemDetailRow("下次 CameraX 队列", runtime.config.backpressure.name)
-            SystemDetailRow("Semaphore 可用许可", "${runtime.permits}/1")
-            SystemDetailRow("在途任务", runtime.inFlight.toString())
-            SystemDetailRow("请求编号", runtime.lastRequest.toString())
-            SystemDetailRow("繁忙/失败请求", runtime.rejected.toString())
-            SystemDetailRow("超时请求", runtime.timeouts.toString())
-            SystemDetailRow("分析完成帧", runtime.frameCount.toString())
-        }
-
-        SystemCard("摄像头 I/O", trailing = "阶段链路") {
-            Text(
-                "采集回调 → 图像分析线程 → SCRFD → UI 更新",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF4335A6),
-            )
-            Text(
-                if (runtime.mode == InferenceMode.REMOTE) "SCRFD 在主进程；活体与特征模型在 :inference 服务。IPC 仅传小尺寸预处理图像。" else "模型在主进程后台分析线程中执行。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        SystemCard("模型文件", trailing = "本机安装包") {
-            val reports = modelAssets
-            if (reports == null) {
-                Text("正在检查模型文件…", style = MaterialTheme.typography.bodySmall)
-            } else {
-                reports.forEach { report ->
-                    SystemDetailRow(report.label, when (report.state) {
-                        ModelAssetState.MISSING -> "未包含"
-                        ModelAssetState.VERIFIED_FILE -> "文件校验通过"
-                        ModelAssetState.UNVERIFIED_FILE -> "待核对版本"
-                        ModelAssetState.INVALID_FILE -> "文件校验异常"
-                        ModelAssetState.READ_ERROR -> "读取失败"
-                    })
-                }
-            }
-            Text(
-                "文件检查通过后，仍需验证模型输出和真机推理效果。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth().clickable { showExperimentInfo = true },
-            color = SoftColor,
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("实验对照", style = MaterialTheme.typography.titleSmall, color = Color(0xFF4335A6))
+        MeasurementPanel(measurements)
+        BenchmarkEntry()
+        Surface(Modifier.fillMaxWidth().clickable { showExperimentInfo = true },
+            color = SoftColor, shape = RoundedCornerShape(14.dp)) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("实验对照", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     Text("进程 · 线程 · 背压 · 模型", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text("›", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF4335A6))
+                Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
+    if (showExperimentInfo) ExperimentScreen(FrameMeasurements.store.experimentSnapshot()) { showExperimentInfo = false }
+}
 
-    if (showExperimentInfo) {
-        ExperimentScreen(FrameMeasurements.store.experimentSnapshot()) { showExperimentInfo = false }
+@Composable
+private fun ExpandableSystemCard(title: String, trailing: String, content: @Composable ColumnScope.() -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, LineColor)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text("$trailing  ${if (expanded) "−" else "+"}", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded) content()
+        }
+    }
+}
+
+@Composable
+private fun Counter(modifier: Modifier, value: String, label: String) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UtilityAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) {
+    Surface(modifier = modifier, color = Color.White, shape = RoundedCornerShape(13.dp), border = BorderStroke(1.dp, LineColor)) {
+        TextButton(onClick = action, enabled = enabled, modifier = Modifier.heightIn(min = 44.dp)) { Text(label) }
     }
 }
 
@@ -709,10 +729,10 @@ private fun SystemScreen() {
 private fun ModeOption(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(34.dp)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(if (selected) Color.White else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick),
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -736,7 +756,7 @@ private fun MetricCard(modifier: Modifier, title: String, value: String, footnot
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), color = Color(0xFF4335A6))
+            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium), color = Color(0xFF4335A6))
             Text(footnote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -770,19 +790,25 @@ private fun SystemCard(title: String, trailing: String, content: @Composable Col
 @Composable
 private fun SystemDetailRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, Modifier.weight(0.42f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(0.58f), style = MaterialTheme.typography.bodySmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
-private fun StagePlaceholder(label: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("— ms", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun StageTiming(label: String, durationNs: Long?, largest: Long) {
+    val valid = durationNs?.takeIf { it > 0 }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(label, Modifier.weight(0.9f), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1.6f).height(5.dp).clip(CircleShape).background(SoftColor)) {
+            if (valid != null) Box(Modifier.fillMaxWidth((valid.toFloat() / largest).coerceIn(0f, 1f))
+                .height(5.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)))
         }
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFFE6EAF4)))
+        Text(valid?.let { "%.1f ms".format(java.util.Locale.ROOT, it / 1e6) } ?: if (durationNs == null) "—" else "未执行",
+            Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -820,7 +846,9 @@ private fun DetectionResultCard(
             Triple("需处理", Color(0xFFFCE8EE), Color(0xFF9C3347))
         state is DetectionState.Frame && state.detection.faces.size == 1 ->
             Triple(if (state.inferenceDetail != null) "实验推理中" else "仅人脸检测", Color(0xFFE9EEF8), Color(0xFF515C76))
-        else -> Triple("检测中", Color(0xFFDDF7EC), Color(0xFF155D4C))
+        state is DetectionState.Frame && state.detection.faces.isEmpty() -> Triple("无人脸", Color(0xFFE9EEF8), Color(0xFF515C76))
+        state is DetectionState.Frame -> Triple("多人入镜", Color(0xFFFFF2DC), Color(0xFF805B16))
+        else -> Triple("准备中", Color(0xFFEEEAFF), Color(0xFF4335A6))
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -865,7 +893,10 @@ private fun DestinationIcon(destination: Destination) {
         val u = size.width / 24f
         when (destination) {
             Destination.Scan -> {
-                drawRect(color, Offset(3 * u, 4 * u), Size(18 * u, 16 * u), style = Stroke(1.6f * u))
+                listOf(3f to 3f, 21f to 3f, 3f to 21f, 21f to 21f).forEach { (x, y) ->
+                    drawLine(color, Offset(x * u, y * u), Offset((x + if (x < 12) 5 else -5) * u, y * u), 1.8f * u)
+                    drawLine(color, Offset(x * u, y * u), Offset(x * u, (y + if (y < 12) 5 else -5) * u), 1.8f * u)
+                }
                 drawCircle(color, radius = 3 * u, center = center)
             }
             Destination.People -> {

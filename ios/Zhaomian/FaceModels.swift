@@ -113,6 +113,7 @@ struct AnalyzedFrame: Codable {
 
 protocol FrameAnalyzing: AnyObject {
     func analyze(_ buffer: CVPixelBuffer, at time: TimeInterval, joint: Bool, purpose: AnalysisPurpose) throws -> AnalyzedFrame
+    func prepareLiveSession(joint: Bool) throws
     func close()
 }
 
@@ -146,6 +147,11 @@ final class FaceModels: FrameAnalyzing {
     func prepareJoint() throws {
         if liveness == nil { liveness = try ModelSession(.liveness, env: env, threads: threads) }
         if recognizer == nil { recognizer = try ModelSession(.recognizer, env: env, threads: threads) }
+    }
+
+    func prepareLiveSession(joint: Bool) throws {
+        if joint { try prepareJoint() }
+        gate = LiveGate()
     }
 
     func close() {}

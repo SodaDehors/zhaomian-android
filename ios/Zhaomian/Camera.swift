@@ -1,7 +1,7 @@
 import AVFoundation
 import Combine
 import CoreVideo
-import UIKit
+import Foundation
 
 enum CameraFacing: String, CaseIterable {
     case front, back
@@ -73,9 +73,24 @@ struct CaptureMetrics {
     }
 }
 
-private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
-    private let queue = DispatchQueue(label: "zhaomian.camera.analysis", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "zhaomian.camera.analysis", qos: .userInitiated,
+                                      autoreleaseFrequency: .workItem)
+    private let intentLock = NSLock()
+    private var latestIntent = UUID()
+    private struct BackendConfiguration: Equatable {
+        let threads: Int
+        let mode: InferenceMode
+    }
+    private var backendConfiguration: BackendConfiguration?
+    private var templates: [FaceTemplate]?
+    private var enrolling = false
+    private let makeModels: (Int, InferenceMode, Bool) throws -> FrameAnalyzing
+    private let loadTemplates: () throws -> [FaceTemplate]
+    private let configureCapture: ((CameraFacing) throws -> Void)?
+    private let changeCaptureRunning: ((Bool) -> Void)?
+    private let warmRetention: TimeInterval
     private var configured = false
     private var facing: CameraFacing?
     private var generation: UUID?
@@ -86,45 +101,117 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
     var onState: ((UUID, CameraState) -> Void)?
     var onFrame: ((UUID, AnalyzedFrame, TimeInterval, Int, Int) -> Void)?
 
-    func start(id: UUID, joint: Bool, threads: Int, mode: InferenceMode, facing: CameraFacing) {
+    init(warmRetention: TimeInterval = 2,
+         makeModels: @escaping (Int, InferenceMode, Bool) throws -> FrameAnalyzing = CameraWorker.openModels,
+         loadTemplates: @escaping () throws -> [FaceTemplate] = { try TemplateStore().load() },
+         configureCapture: ((CameraFacing) throws -> Void)? = nil,
+         changeCaptureRunning: ((Bool) -> Void)? = nil) {
+        self.warmRetention = warmRetention
+        self.makeModels = makeModels
+        self.loadTemplates = loadTemplates
+        self.configureCapture = configureCapture
+        self.changeCaptureRunning = changeCaptureRunning
+        super.init()
+    }
+
+    private static func openModels(threads: Int, mode: InferenceMode, joint: Bool) throws -> FrameAnalyzing {
+        if mode == .dual {
+            if #available(iOS 26.0, *) { return try RemoteFaceModels(threads: threads, joint: joint) }
+            throw ModelError.invalid("双进程需要 iOS 26 或更新系统")
+        }
+        let models = try FaceModels(threads: threads)
+        try models.prepareLiveSession(joint: joint)
+        return models
+    }
+
+    private func setIntent(_ id: UUID) {
+        intentLock.lock()
+        latestIntent = id
+        intentLock.unlock()
+    }
+
+    private func isCurrent(_ id: UUID) -> Bool {
+        intentLock.lock()
+        defer { intentLock.unlock() }
+        return latestIntent == id
+    }
+
+    private func releaseModels() {
+        models?.close()
+        models = nil
+        backendConfiguration = nil
+    }
+
+    private func setRunning(_ running: Bool) {
+        if let changeCaptureRunning { changeCaptureRunning(running) }
+        else if running && !session.isRunning { session.startRunning() }
+        else if !running && session.isRunning { session.stopRunning() }
+    }
+
+    func start(id: UUID, joint: Bool, threads: Int, mode: InferenceMode, facing: CameraFacing,
+               enrolling: Bool = false) {
+        // Invalidate obsolete queued work immediately, even while an old model call is finishing.
+        setIntent(id)
         queue.async {
-            self.generation = id
+            guard self.isCurrent(id) else { return }
+            self.generation = nil
             self.joint = joint
+            self.enrolling = enrolling
+            self.templates = nil
             self.frameID = 0
             self.dropped = 0
-            self.models?.close()
-            self.models = nil
             do {
-                try self.configure(facing: facing)
-                if !self.session.isRunning { self.session.startRunning() }
+                if let configure = self.configureCapture { try configure(facing) }
+                else { try self.configure(facing: facing) }
+                guard self.isCurrent(id) else { return }
+                self.setRunning(true)
             } catch {
-                self.onState?(id, .unavailable(error.localizedDescription))
+                self.releaseModels()
+                if self.isCurrent(id) { self.onState?(id, .unavailable(error.localizedDescription)) }
                 return
             }
             do {
-                if mode == .dual {
-                    if #available(iOS 26.0, *) {
-                        self.models = try RemoteFaceModels(threads: threads, joint: joint)
-                    } else { throw ModelError.invalid("双进程需要 iOS 26 或更新系统") }
+                guard self.isCurrent(id) else { return }
+                let configuration = BackendConfiguration(threads: threads, mode: mode)
+                if self.backendConfiguration == configuration, let models = self.models {
+                    try models.prepareLiveSession(joint: joint)
                 } else {
-                    let models = try FaceModels(threads: threads)
-                    if joint { try models.prepareJoint() }
-                    self.models = models
+                    self.releaseModels()
+                    self.models = try self.makeModels(threads, mode, joint)
+                    self.backendConfiguration = configuration
                 }
+                guard self.isCurrent(id) else { return }
+                self.templates = enrolling ? nil : (try? self.loadTemplates())
+                guard self.isCurrent(id) else { return }
+                self.generation = id
             } catch {
-                self.onState?(id, .modelError(error.localizedDescription))
+                self.releaseModels()
+                if self.isCurrent(id) { self.onState?(id, .modelError(error.localizedDescription)) }
             }
         }
     }
 
-    func stop() {
+    func stop(keepWarm: Bool = false) {
+        let id = UUID()
+        setIntent(id)
         queue.async {
+            guard self.isCurrent(id) else { return }
             self.generation = nil
-            self.models?.close()
-            self.models = nil
-            if self.session.isRunning { self.session.stopRunning() }
+            self.templates = nil
+            self.setRunning(false)
+            if keepWarm {
+                // A short page visit can reuse the backend, but never keep a background camera running.
+                self.queue.asyncAfter(deadline: .now() + self.warmRetention) {
+                    guard self.isCurrent(id) else { return }
+                    self.releaseModels()
+                }
+            } else { self.releaseModels() }
         }
     }
+
+    #if DEBUG
+    func waitUntilIdleForVerification() { queue.sync {} }
+    #endif
 
     private func configure(facing: CameraFacing) throws {
         guard !configured || self.facing != facing else { return }
@@ -174,9 +261,15 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let started = ProcessInfo.processInfo.systemUptime
-        guard let generation, let models, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let generation, isCurrent(generation), let models,
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         do {
-            var frame = try models.analyze(buffer, at: started, joint: joint)
+            var frame = try autoreleasepool { try models.analyze(buffer, at: started, joint: joint) }
+            guard isCurrent(generation) else { return }
+            if !enrolling, let embedding = frame.embedding {
+                frame.detail = templates.map { matchDetail(embedding, $0) } ?? "本地模板暂时无法读取"
+                frame.embedding = nil
+            }
             frameID += 1
             if frame.execution == nil {
                 frame.execution = InferenceExecution(processID: ProcessInfo.processInfo.processIdentifier,
@@ -184,9 +277,8 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
             }
             onFrame?(generation, frame, started, frameID, dropped)
         } catch {
-            self.models?.close()
-            self.models = nil
-            onState?(generation, .modelError(error.localizedDescription))
+            self.releaseModels()
+            if isCurrent(generation) { onState?(generation, .modelError(error.localizedDescription)) }
         }
     }
 
@@ -205,7 +297,6 @@ final class CameraModel: ObservableObject {
     private let worker = CameraWorker()
     private var active: UUID?
     private var enrolling = false
-    private var templates: [FaceTemplate]?
     var session: AVCaptureSession { worker.session }
 
     init() {
@@ -225,11 +316,7 @@ final class CameraModel: ObservableObject {
     }
 
     private func receive(_ source: AnalyzedFrame, at callback: TimeInterval, id: Int, dropped: Int) {
-        var frame = source
-        if !enrolling, let embedding = frame.embedding {
-            frame.detail = templates.map { matchDetail(embedding, $0) } ?? "本地模板暂时无法读取"
-            frame.embedding = nil
-        }
+        let frame = source
         if state != .analyzing { state = .analyzing }
         let submitted = ProcessInfo.processInfo.systemUptime
         if !enrolling {
@@ -258,16 +345,15 @@ final class CameraModel: ObservableObject {
         let id = UUID()
         active = id
         self.enrolling = enrolling
-        templates = enrolling ? nil : (try? TemplateStore().load())
         frame = nil
         state = .waiting
         if !enrolling { metrics = CaptureMetrics(threads: threads, sessionID: id, mode: mode) }
-        worker.start(id: id, joint: joint, threads: threads, mode: mode, facing: facing)
+        worker.start(id: id, joint: joint, threads: threads, mode: mode, facing: facing, enrolling: enrolling)
     }
 
-    func stop(clearFrame: Bool = true) {
+    func stop(clearFrame: Bool = true, keepWarm: Bool = false) {
         active = nil
-        worker.stop()
+        worker.stop(keepWarm: keepWarm)
         if clearFrame {
             frame = nil
             state = .waiting

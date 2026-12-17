@@ -13,6 +13,6 @@ for model in det_500m.onnx minifasnet_v2.onnx edgeface_xxs.onnx; do
         cp "$source" "$destination/$model"
     else
         rm -f "$destination/$model"
-        printf 'warning: Missing %s; see ios/README.md for local model setup.\n' "$model"
+        printf 'warning: Missing %s; see the root README.md for local model setup.\n' "$model"
     fi
 done

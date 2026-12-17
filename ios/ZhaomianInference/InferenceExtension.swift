@@ -36,10 +36,13 @@ private final class InferenceService: NSObject, InferenceServiceProtocol {
                 var verificationOutputs: [[Float]]?
                 switch request.command {
                 case .configure:
-                    trace("loading models")
-                    let models = try FaceModels(threads: request.threads)
-                    if request.joint { try models.prepareJoint() }
-                    self.models = models
+                    // Reuse the same sessions across camera changes; reset the live gate each time.
+                    if self.models == nil || self.threads != request.threads {
+                        trace("loading models")
+                        self.models = nil
+                        self.models = try FaceModels(threads: request.threads)
+                    }
+                    try self.models?.prepareLiveSession(joint: request.joint)
                     self.threads = request.threads
                     self.joint = request.joint
                     frame = nil
